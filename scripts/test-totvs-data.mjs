@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createDataRouter } from '../server/routes/data.mjs';
-import { normalizeTotvsOpenedAt, mapTotvsImports, consolidateTotvsImports } from '../server/services/totvs-data.service.mjs';
+import {
+  normalizeTotvsOpenedAt,
+  mapTotvsImports,
+  consolidateTotvsImports,
+} from '../server/services/totvs-data.service.mjs';
 
 assert.equal(normalizeTotvsOpenedAt('2026-03-14T23:59:59'), '2026-03-14');
 assert.equal(normalizeTotvsOpenedAt('2024-02-29'), '2024-02-29');
