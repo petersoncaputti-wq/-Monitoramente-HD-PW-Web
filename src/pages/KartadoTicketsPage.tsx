@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { KartadoTicketsIndicators } from '@/components/KartadoTicketsIndicators';
 import { useAuth } from '@/contexts/AuthContext';
 import { loadKartadoCompanies, type KartadoCompany } from '@/services/kartadoService';
@@ -16,11 +16,13 @@ type Ticket = {
   status: string;
   requester: string;
   responsible: string;
+  responsible_id: string | null;
   resolution: string;
   opened_at: string;
   closed_at: string | null;
   updated_at: string;
 };
+type Responsible = { id: string; name: string; email: string };
 const statuses = ['Novo', 'Em atendimento', 'Aguardando', 'Encerrado'];
 const inputClass = 'w-full rounded-xl border border-brand-100 bg-white px-3 py-2.5 text-sm text-surface-900';
 const buttonClass =
@@ -42,6 +44,7 @@ function emptyTicket(): Ticket {
     status: 'Novo',
     requester: '',
     responsible: '',
+    responsible_id: null,
     resolution: '',
     opened_at: localDate(new Date().toISOString()),
     closed_at: null,
@@ -68,6 +71,9 @@ export function KartadoTicketsPage({ unit }: { unit?: KartadoCompany }) {
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [indicator, setIndicator] = useState('');
+  const [responsibles, setResponsibles] = useState<Responsible[]>([]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const linkedTicketId = searchParams.get('chamado');
   const unitKey = unit?.uuid || unit?.id || '';
   // Booleano estável: o objeto `unit` pode ser recriado a cada renderização do pai.
   const hasUnit = Boolean(unit);
@@ -107,6 +113,34 @@ export function KartadoTicketsPage({ unit }: { unit?: KartadoCompany }) {
       active = false;
     };
   }, [unitKey, hasUnit]);
+  useEffect(() => {
+    if (!canManage) return;
+    let active = true;
+    request<Responsible[]>('/responsibles')
+      .then((data) => {
+        if (active) setResponsibles(data);
+      })
+      .catch(() => {
+        if (active) setMessage('Não foi possível carregar a lista de responsáveis.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [canManage]);
+  // Link do e-mail de notificação: /kartado/chamados?chamado=<id> abre os detalhes do chamado.
+  useEffect(() => {
+    if (!linkedTicketId || loading) return;
+    const linked = rows.find((row) => row.id === linkedTicketId);
+    if (linked) setDetail(linked);
+    else setMessage('O chamado do link não foi encontrado.');
+    setSearchParams(
+      (current) => {
+        current.delete('chamado');
+        return current;
+      },
+      { replace: true },
+    );
+  }, [linkedTicketId, loading, rows, setSearchParams]);
   useEffect(() => setPage(1), [search, unitId, status, from, to, indicator]);
   const scoped = rows.filter(
     (row) =>
@@ -293,17 +327,47 @@ export function KartadoTicketsPage({ unit }: { unit?: KartadoCompany }) {
                 onChange={(e) => change('subject', e.target.value)}
               />
             </label>
-            {(['requester', 'responsible'] as const).map((key) => (
-              <label key={key} className="text-sm sm:col-span-3">
-                {key === 'requester' ? 'Solicitante' : 'Responsável'}
-                <input
-                  maxLength={200}
-                  className={inputClass}
-                  value={draft[key]}
-                  onChange={(e) => change(key, e.target.value)}
-                />
-              </label>
-            ))}
+            <label className="text-sm sm:col-span-3">
+              Solicitante
+              <input
+                maxLength={200}
+                className={inputClass}
+                value={draft.requester}
+                onChange={(e) => change('requester', e.target.value)}
+              />
+            </label>
+            <label className="text-sm sm:col-span-3">
+              Responsável
+              <select
+                className={inputClass}
+                value={draft.responsible_id || ''}
+                onChange={(e) => {
+                  const id = e.target.value || null;
+                  setDraft((current) => ({
+                    ...current,
+                    responsible_id: id,
+                    responsible: id ? responsibles.find((r) => r.id === id)?.name || '' : '',
+                  }));
+                }}
+              >
+                <option value="">
+                  {!draft.responsible_id && draft.responsible
+                    ? `${draft.responsible} (sem vínculo, não recebe e-mail)`
+                    : 'Sem responsável'}
+                </option>
+                {draft.responsible_id && !responsibles.some((r) => r.id === draft.responsible_id) && (
+                  <option value={draft.responsible_id}>{draft.responsible}</option>
+                )}
+                {responsibles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+              <span className="mt-1 block text-xs text-surface-500">
+                O responsável e quem criou o chamado são avisados por e-mail das alterações.
+              </span>
+            </label>
             <label className="text-sm sm:col-span-6">
               Descrição
               <textarea

@@ -26,3 +26,8 @@ alter table public.kartado_tickets
 
 -- Remove priority from existing databases as well.
 alter table public.kartado_tickets drop column if exists priority;
+
+-- Responsável vinculado a um usuário (admin) para notificações por e-mail.
+-- `responsible` continua guardando o nome exibido; chamados antigos ficam com responsible_id nulo.
+alter table public.kartado_tickets
+  add column if not exists responsible_id uuid references public.app_users(id) on delete set null;

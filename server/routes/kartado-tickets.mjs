@@ -2,6 +2,9 @@ import { Router } from 'express';
 import { randomUUID } from 'node:crypto';
 import { requireUser, requireAdmin } from '../auth.mjs';
 import { query } from '../db.mjs';
+import { createTicketNotifier } from '../services/kartado-ticket-notify.service.mjs';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function ticketValues(body) {
   const field = (key, required = false) => {
@@ -34,9 +37,22 @@ export function ticketValues(body) {
     kartadoCaseNumber,
   ];
 }
-export function createKartadoTicketsRouter({ execute = query, authenticate = requireUser, admin = requireAdmin } = {}) {
+export function createKartadoTicketsRouter({
+  execute = query,
+  authenticate = requireUser,
+  admin = requireAdmin,
+  notify = createTicketNotifier({ execute }),
+} = {}) {
   const router = Router();
   router.use(authenticate);
+  // Administradores ativos que podem ser definidos como responsáveis.
+  router.get('/responsibles', admin, async (_req, res) => {
+    const result = await execute(
+      `select id, coalesce(nullif(trim(full_name), ''), email) as name, email
+         from app_users where role = 'admin' and is_active = true order by lower(coalesce(nullif(trim(full_name), ''), email))`,
+    );
+    res.json(result.rows);
+  });
   router.get('/', async (req, res) => {
     const unit = String(req.query.unit || '').trim();
     const result = await execute(
@@ -67,18 +83,47 @@ export function createKartadoTicketsRouter({ execute = query, authenticate = req
       'kartado_case_number',
     ];
     const editing = req.method === 'PATCH';
-    if (editing && !/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(400).json({ error: 'ID inválido.' });
+    if (editing && !UUID.test(req.params.id)) return res.status(400).json({ error: 'ID inválido.' });
+    const responsibleId = String(req.body.responsible_id ?? '').trim() || null;
+    if (responsibleId && !UUID.test(responsibleId)) return res.status(400).json({ error: 'Responsável inválido.' });
+    const before = editing
+      ? (await execute('select * from kartado_tickets where id=$1', [req.params.id])).rows[0]
+      : null;
+    if (editing && !before) return res.status(404).json({ error: 'Chamado não encontrado.' });
+    if (responsibleId) {
+      // Um responsável já gravado continua válido mesmo que deixe de ser admin; um novo precisa ser admin ativo.
+      const keep = before?.responsible_id === responsibleId;
+      const user = (
+        await execute(
+          `select coalesce(nullif(trim(full_name), ''), email) as name from app_users
+            where id=$1 and is_active = true ${keep ? '' : "and role = 'admin'"}`,
+          [responsibleId],
+        )
+      ).rows[0];
+      if (!user && !keep) return res.status(400).json({ error: 'Responsável deve ser um administrador ativo.' });
+      if (user) values[columns.indexOf('responsible')] = user.name;
+    } else if (before?.responsible_id) {
+      // Responsável removido: não deixa o nome antigo como texto solto.
+      values[columns.indexOf('responsible')] = '';
+    }
+    const params = [...values, responsibleId, req.user.id];
+    const n = params.length;
     const result = editing
       ? await execute(
-          `update kartado_tickets set ${columns.map((c, i) => `${c}=$${i + 1}`).join(',')},updated_at=now(),updated_by=$13 where id=$14 returning *`,
-          [...values, req.user.id, req.params.id],
+          `update kartado_tickets set ${[...columns, 'responsible_id'].map((c, i) => `${c}=$${i + 1}`).join(',')},updated_at=now(),updated_by=$${n} where id=$${n + 1} returning *`,
+          [...params, req.params.id],
         )
       : await execute(
-          `insert into kartado_tickets (${columns.join(',')},created_by,updated_by,id) values (${values.map((_, i) => `$${i + 1}`).join(',')},$13,$13,$14) returning *`,
-          [...values, req.user.id, randomUUID()],
+          `insert into kartado_tickets (${columns.join(',')},responsible_id,created_by,updated_by,id) values (${params.map((_, i) => `$${i + 1}`).join(',')},$${n},$${n + 1}) returning *`,
+          [...params, randomUUID()],
         );
-    if (!result.rows[0]) return res.status(404).json({ error: 'Chamado não encontrado.' });
-    res.status(editing ? 200 : 201).json(result.rows[0]);
+    const saved = result.rows[0];
+    if (!saved) return res.status(404).json({ error: 'Chamado não encontrado.' });
+    res.status(editing ? 200 : 201).json(saved);
+    // Envio em segundo plano: falha de e-mail não afeta o chamado já gravado.
+    Promise.resolve()
+      .then(() => notify({ before, after: saved, actor: req.user }))
+      .catch((error) => console.error(`[chamados-kartado] Falha nas notificações: ${error.message}`));
   }
   router.post('/', admin, save);
   router.patch('/:id', admin, save);

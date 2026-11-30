@@ -1,3 +1,9 @@
+// Older spreadsheets may carry an organization that a newer export left blank.
+// Keep the latest version of each ticket, but fill these fields with the most
+// recent non-empty value found in older imports.
+const ORGANIZATION_FIELDS = ['Organizaçãodosolicitante', 'Organizaçãodobeneficiário'];
+const isBlank = (value) => String(value ?? '').trim() === '';
+
 export function consolidateTotvsImports(rows) {
   const detailed = rows.filter((row) => row.payload?.kind === 'detailed');
   if (!detailed.length) return null;
@@ -6,7 +12,14 @@ export function consolidateTotvsImports(rows) {
   for (const { payload } of detailed) {
     for (const ticket of payload.tickets ?? []) {
       const id = String(ticket['Caso n.º'] ?? '').trim();
-      if (id && !tickets.has(id)) tickets.set(id, ticket);
+      if (!id) continue;
+      const latest = tickets.get(id);
+      if (!latest) {
+        tickets.set(id, { ...ticket });
+        continue;
+      }
+      for (const field of ORGANIZATION_FIELDS)
+        if (isBlank(latest[field]) && !isBlank(ticket[field])) latest[field] = ticket[field];
     }
   }
   return {
@@ -32,12 +45,19 @@ export function normalizeTotvsOpenedAt(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
-// Input is ordered by newest import first. A ticket is emitted only once.
+// Input is ordered by newest import first. A ticket is emitted only once, with
+// the organization taken from the most recent import where it is not blank.
 export function mapTotvsImports(rows) {
   const tickets = new Map();
   for (const row of rows) {
     const id = String(row.ticket_id ?? '').trim();
-    if (!id || tickets.has(id)) continue;
+    if (!id) continue;
+    const latest = tickets.get(id);
+    if (latest) {
+      if (isBlank(latest.requester_organization) && !isBlank(row.requester_organization))
+        latest.requester_organization = row.requester_organization;
+      continue;
+    }
     tickets.set(id, {
       ticket_id: id,
       description: row.description ?? '',

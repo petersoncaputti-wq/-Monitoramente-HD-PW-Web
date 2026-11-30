@@ -27,6 +27,9 @@ const RUNTIME_PATHS = [
   // pelo SSH do App Service (node scripts/migrate-kartado-map.mjs).
   'scripts/migrate-kartado-map.mjs',
   'azure/kartado-map-schema.sql',
+  // Idem para os chamados Kartado (coluna responsible_id das notificações por e-mail).
+  'scripts/migrate-kartado-tickets.mjs',
+  'azure/kartado-tickets-schema.sql',
 ];
 
 if (!existsSync(join(root, 'dist', 'index.html'))) {

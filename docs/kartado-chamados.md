@@ -36,3 +36,18 @@ Média, mediana e faixas de resolução usam horas corridas entre abertura e fec
 Verificação dos cálculos: `node scripts/test-kartado-tickets-kpis.mjs` (Node 24).
 
 O campo **Chamado Kartado** é uma referência de texto opcional de até 100 caracteres, independente do número do chamado. Ele aparece no cadastro, edição, lista, detalhes e busca. Execute novamente a migração acima para adicionar `kartado_case_number` às bases existentes; os registros anteriores recebem texto vazio.
+
+## Notificações por e-mail
+
+O **Responsável** é escolhido entre os administradores ativos (`GET /api/kartado-tickets/responsibles`) e fica gravado em `responsible_id`; `responsible` guarda o nome exibido. Chamados antigos com responsável em texto livre continuam aparecendo, mas não recebem e-mail até um administrador ser selecionado. Um responsável que deixe de ser admin continua válido nas edições do mesmo chamado. Execute novamente `npm run db:migrate-kartado-tickets` para adicionar a coluna. Em produção o banco fica em rede privada: logo após o deploy, rode `node scripts/migrate-kartado-tickets.mjs` pelo SSH do App Service (o script e o SQL vão no pacote). Até a migração rodar, a consulta funciona, mas salvar chamados retorna 503.
+
+Quem fez a ação nunca recebe o próprio aviso:
+
+- **Criação**: o responsável recebe "Chamado atribuído a você".
+- **Alteração pelo responsável**: o criador recebe as mudanças (campo: antes → depois).
+- **Alteração pelo criador**: o responsável recebe.
+- **Alteração por outro admin**: criador e responsável recebem.
+- **Troca de responsável**: o novo recebe a atribuição; o anterior é avisado da transferência.
+- Salvar sem mudanças não envia nada.
+
+O envio acontece depois de gravar, em segundo plano: falha de SMTP é registrada no log (`[chamados-kartado]`) e não afeta o chamado. O e-mail traz o link `/kartado/chamados?chamado=<id>`, que abre os detalhes. Configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` e, opcionalmente, `APP_PUBLIC_ORIGIN` nas App Settings (ver `.env.example`). Sem `SMTP_HOST`/`SMTP_FROM`, as notificações ficam desligadas.

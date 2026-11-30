@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createDataRouter } from '../server/routes/data.mjs';
-import { normalizeTotvsOpenedAt, mapTotvsImports } from '../server/services/totvs-data.service.mjs';
+import { normalizeTotvsOpenedAt, mapTotvsImports, consolidateTotvsImports } from '../server/services/totvs-data.service.mjs';
 
 assert.equal(normalizeTotvsOpenedAt('2026-03-14T23:59:59'), '2026-03-14');
 assert.equal(normalizeTotvsOpenedAt('2024-02-29'), '2024-02-29');
@@ -35,6 +35,46 @@ const expected = [
 ];
 assert.deepEqual(mapTotvsImports(rows), expected);
 assert.deepEqual(mapTotvsImports([]), []);
+
+// A newer import with a blank organization keeps the last non-empty one.
+assert.deepEqual(
+  mapTotvsImports([
+    { ticket_id: '111', description: 'Nova', requester_organization: '  ', opened_at: '2026-05-02' },
+    { ticket_id: '111', description: 'Meio', requester_organization: 'Ecovias Imigrantes', opened_at: '2026-05-01' },
+    { ticket_id: '111', description: 'Antiga', requester_organization: 'Mais antiga', opened_at: '2026-04-30' },
+  ]),
+  [{ ticket_id: '111', description: 'Nova', requester_organization: 'Ecovias Imigrantes', opened_at: '2026-05-02' }],
+);
+
+const newer = {
+  kind: 'detailed',
+  scope: 'mentions',
+  tickets: [
+    { 'Caso n.º': '111', Status: 'Fechado', Organizaçãodosolicitante: '', Organizaçãodobeneficiário: '' },
+    { 'Caso n.º': '222', Status: 'Na fila', Organizaçãodosolicitante: 'Atual', Organizaçãodobeneficiário: 'Atual' },
+  ],
+};
+const older = {
+  kind: 'detailed',
+  scope: 'all',
+  tickets: [
+    { 'Caso n.º': '111', Status: 'Pendente', Organizaçãodosolicitante: 'Antiga', Organizaçãodobeneficiário: 'Antiga' },
+    { 'Caso n.º': '222', Status: 'Pendente', Organizaçãodosolicitante: 'Velha', Organizaçãodobeneficiário: 'Velha' },
+  ],
+};
+const consolidated = consolidateTotvsImports([
+  { id: 2, payload: newer },
+  { id: 1, payload: older },
+]);
+assert.equal(consolidated.payload.scope, 'all');
+assert.equal(consolidated.payload.sourceCount, 2);
+assert.deepEqual(consolidated.payload.tickets, [
+  { 'Caso n.º': '111', Status: 'Fechado', Organizaçãodosolicitante: 'Antiga', Organizaçãodobeneficiário: 'Antiga' },
+  { 'Caso n.º': '222', Status: 'Na fila', Organizaçãodosolicitante: 'Atual', Organizaçãodobeneficiário: 'Atual' },
+]);
+// The stored payload is not mutated by the merge.
+assert.equal(newer.tickets[0].Organizaçãodosolicitante, '');
+assert.equal(consolidateTotvsImports([]), null);
 
 let calls = 0,
   databaseRows = rows;
