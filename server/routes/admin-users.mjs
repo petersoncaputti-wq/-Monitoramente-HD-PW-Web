@@ -22,6 +22,15 @@ async function assertKeepsAnAdmin(run, targetId) {
   if (targetIsAdmin && admins.rows.length <= 1) throw new AdminUserError(409, LAST_ADMIN_ERROR);
 }
 
+// Configuração SAML inválida conta como desabilitada.
+function samlEnabled(saml) {
+  try {
+    return Boolean(saml());
+  } catch {
+    return false;
+  }
+}
+
 export function createAdminUsersRouter({
   execute = query,
   transaction = withTransaction,
@@ -58,15 +67,8 @@ export function createAdminUsersRouter({
     // Entra é criado no primeiro login (mesmo e-mail). Pode ganhar senha depois, via redefinição.
     const microsoftOnly = request.body?.microsoftOnly === true;
 
-    if (microsoftOnly) {
-      let enabled = false;
-      try {
-        enabled = Boolean(saml());
-      } catch {
-        enabled = false;
-      }
-      if (!enabled) throw new AdminUserError(400, 'O login Microsoft não está habilitado. Defina uma senha inicial.');
-    }
+    if (microsoftOnly && !samlEnabled(saml))
+      throw new AdminUserError(400, 'O login Microsoft não está habilitado. Defina uma senha inicial.');
     const policyError = microsoftOnly ? null : passwordPolicyError(password);
     if (!email || policyError) {
       response.status(400).json({ error: email ? policyError : 'Informe o e-mail do usuário.' });
