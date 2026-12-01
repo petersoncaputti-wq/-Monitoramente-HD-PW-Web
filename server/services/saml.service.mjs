@@ -25,10 +25,17 @@ export function validateResponseDestination(encoded, config) {
   )
     reject();
 }
+// Normaliza PEM vindo de variáveis de ambiente: aceita "\n" literal e também quebras
+// de linha trocadas por espaços (o Portal do Azure faz isso ao colar valores multilinha).
 const pem = (value) =>
   String(value || '')
     .replace(/\\n/g, '\n')
-    .trim();
+    .trim()
+    .replace(
+      /-----BEGIN ([A-Z0-9 ]+?)-----([\s\S]*?)-----END \1-----/g,
+      (_block, label, body) =>
+        `-----BEGIN ${label}-----\n${(body.replace(/\s+/g, '').match(/.{1,64}/g) || []).join('\n')}\n-----END ${label}-----`,
+    );
 
 export function samlConfig(env = process.env) {
   if (env.SAML_ENABLED !== 'true') return null;
