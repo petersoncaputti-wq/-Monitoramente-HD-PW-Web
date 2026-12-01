@@ -150,7 +150,7 @@ export async function listAdminUserProfiles(_accessToken: string): Promise<UserP
 
 export async function createAdminUser(
   _accessToken: string,
-  input: { email: string; fullName: string; password: string; role: AppRole },
+  input: { email: string; fullName: string; password: string; role: AppRole; microsoftOnly?: boolean },
 ): Promise<UserProfile> {
   return adminUsersRequest<UserProfile>('POST', input);
 }
@@ -174,6 +174,21 @@ export async function resetAdminUserPassword(
       method: 'PATCH',
     }),
   );
+}
+
+export async function unlinkAdminUserMicrosoft(_accessToken: string, id: string): Promise<void> {
+  return parseResponse<void>(
+    await request('/api/admin-users/microsoft-link', { body: JSON.stringify({ id }), method: 'DELETE' }),
+  );
+}
+
+export async function getSamlStatus(): Promise<boolean> {
+  try {
+    const response = await fetch('/api/auth/saml/config', { credentials: 'same-origin' });
+    return response.ok && (await response.json()).enabled === true;
+  } catch {
+    return false;
+  }
 }
 
 export async function deleteAdminUser(_accessToken: string, id: string): Promise<{ id: string }> {

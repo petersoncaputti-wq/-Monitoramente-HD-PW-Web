@@ -63,7 +63,11 @@ try {
   assert.throws(() => samlConfig({ ...env, SAML_SP_PRIVATE_KEY: idp.key, SAML_SP_CERT: other.cert }));
   assert.equal(samlConfig({ ...env, SAML_IDP_CERT: idp.cert + '\n' + other.cert }).idpCert.length, 2);
   db = new PGlite();
-  await db.exec('create table app_users(id uuid primary key, role text not null, is_active boolean not null)');
+  await db.exec(
+    'create table app_users(id uuid primary key, role text not null, is_active boolean not null, email text unique)',
+  );
+  assert.equal(config.autoLinkByEmail, true);
+  assert.equal(samlConfig({ ...env, SAML_AUTO_LINK_EMAIL: 'false' }).autoLinkByEmail, false);
   const schema = readFileSync(new URL('../azure/saml-schema.sql', import.meta.url), 'utf8');
   await db.exec(schema);
   await db.exec(schema);
@@ -135,7 +139,7 @@ try {
       <saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:2.0:nameid-format:persistent">subject</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="${requestId}" Recipient="${options.recipient || config.callbackUrl}" NotOnOrAfter="${end}"/></saml:SubjectConfirmation></saml:Subject>
       <saml:Conditions NotBefore="${before}" NotOnOrAfter="${end}"><saml:AudienceRestriction><saml:Audience>${options.audience || config.issuer}</saml:Audience></saml:AudienceRestriction></saml:Conditions>
       <saml:AuthnStatement AuthnInstant="${issue}" SessionIndex="session" SessionNotOnOrAfter="${sessionEnd}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>
-      <saml:AttributeStatement><saml:Attribute Name="http://schemas.microsoft.com/identity/claims/tenantid"><saml:AttributeValue>${options.tenant || tenant}</saml:AttributeValue></saml:Attribute><saml:Attribute Name="http://schemas.microsoft.com/identity/claims/objectidentifier"><saml:AttributeValue>${options.objectId || objectId}</saml:AttributeValue></saml:Attribute><saml:Attribute Name="role"><saml:AttributeValue>admin</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>
+      <saml:AttributeStatement><saml:Attribute Name="http://schemas.microsoft.com/identity/claims/tenantid"><saml:AttributeValue>${options.tenant || tenant}</saml:AttributeValue></saml:Attribute><saml:Attribute Name="http://schemas.microsoft.com/identity/claims/objectidentifier"><saml:AttributeValue>${options.objectId || objectId}</saml:AttributeValue></saml:Attribute><saml:Attribute Name="role"><saml:AttributeValue>admin</saml:AttributeValue></saml:Attribute>${(options.emails || []).map((email) => `<saml:Attribute Name="http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"><saml:AttributeValue>${email}</saml:AttributeValue></saml:Attribute>`).join('')}</saml:AttributeStatement>
       </saml:Assertion></samlp:Response>`;
     if (!options.unsignedAssertion) xml = sign(xml, 'Assertion', options.key);
     if (!options.unsignedResponse) xml = sign(xml, 'Response', options.key);
@@ -214,6 +218,50 @@ try {
     samlHash(cross.relay),
   ]);
   assert.equal((await post(cross, responseFor(cross))).headers.get('Location'), '/?saml_error=login_failed');
+
+  // Vínculo automático no primeiro login, pelo UPN/e-mail da asserção assinada.
+  const newUserId = '00000000-0000-4000-8000-000000000010';
+  const newObjectId = '00000000-0000-4000-8000-000000000011';
+  await db.query("insert into app_users(id,role,is_active,email) values ($1,'user',true,'novo@empresa.test')", [
+    newUserId,
+  ]);
+  await db.query("update app_users set email='vinculado@empresa.test' where id=$1", [userId]);
+  const login = async (options) => {
+    const next = await start();
+    return (await post(next, responseFor(next, options))).headers.get('Location');
+  };
+  const before = issued.length;
+  assert.equal(
+    await login({ objectId: '00000000-0000-4000-8000-000000000012', emails: ['ninguem@empresa.test'] }),
+    '/?saml_error=access_denied',
+  );
+  assert.equal(await login({ objectId: newObjectId }), '/?saml_error=access_denied', 'sem e-mail não vincula');
+  assert.equal(await login({ objectId: newObjectId, emails: ['Novo@Empresa.test'] }), '/');
+  assert.equal(issued.at(-1).id, newUserId);
+  assert.equal((await repository.findUser(tenant, newObjectId)).id, newUserId);
+  assert.equal(await login({ objectId: newObjectId }), '/', 'logins seguintes usam o Object ID');
+  // Outra conta Microsoft com o e-mail de um usuário já vinculado não toma o vínculo.
+  assert.equal(
+    await login({ objectId: '00000000-0000-4000-8000-000000000013', emails: ['novo@empresa.test'] }),
+    '/?saml_error=access_denied',
+  );
+  assert.equal((await repository.findUser(tenant, newObjectId)).id, newUserId);
+  // Claim duplicada (lista) é ignorada.
+  assert.equal(
+    await login({ objectId: '00000000-0000-4000-8000-000000000014', emails: ['a@empresa.test', 'b@empresa.test'] }),
+    '/?saml_error=access_denied',
+  );
+  // Usuário local inativo não é vinculado.
+  const inactiveId = '00000000-0000-4000-8000-000000000015';
+  await db.query("insert into app_users(id,role,is_active,email) values ($1,'user',false,'inativo@empresa.test')", [
+    inactiveId,
+  ]);
+  assert.equal(
+    await login({ objectId: '00000000-0000-4000-8000-000000000016', emails: ['inativo@empresa.test'] }),
+    '/?saml_error=access_denied',
+  );
+  assert.equal((await db.query('select 1 from app_saml_identities where user_id=$1', [inactiveId])).rows.length, 0);
+  assert.equal(issued.length, before + 2);
   console.log(
     'SAML: assinaturas reais, certificado, audiência, emissor/tenant, destinatário, expiração, correlação, vínculo, usuário inativo, privilégio, replay concorrente e migração: OK.',
   );

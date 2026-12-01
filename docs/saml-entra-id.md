@@ -37,7 +37,11 @@ SAML_IDP_CERT=<certificado-publico-PEM-do-Entra>
 
 `SAML_IDP_CERT` aceita linhas reais ou `\n` literais. Para rotação, concatene o certificado atual e o próximo. Certificados fora da validade não são utilizados. Não use variáveis `VITE_`.
 
-4. Vincule cada identidade explicitamente usando credenciais de migração:
+4. **Vínculo automático (padrão):** basta cadastrar o usuário em Configurações → Usuários com o e-mail corporativo (UPN), opcionalmente marcando "Acesso somente pela conta Microsoft" (sem senha local). No primeiro login Microsoft, o painel vincula o Object ID ao único usuário local ativo cujo e-mail é igual ao UPN ou ao e-mail da asserção assinada. Depois disso, o acesso usa só o Object ID; mudar o e-mail no Entra não afeta o vínculo. Vínculos existentes nunca são substituídos: um usuário já vinculado não pode ser tomado por outra conta com o mesmo e-mail. A coluna "Microsoft" da tela de usuários mostra o status e permite desvincular. Para desligar e voltar ao vínculo manual: `SAML_AUTO_LINK_EMAIL=false`. A aplicação precisa de `insert/delete` em `app_saml_identities`: rode `node scripts/migrate-saml.mjs` uma vez após atualizar.
+
+   Para que o cadastro dependa só do painel, a aplicação no Entra deve permitir que os usuários do tenant façam login sem atribuição individual ("Atribuição necessária" = Não) ou ter um grupo amplo atribuído. O painel continua negando quem não tem usuário local ativo.
+
+   **Vínculo manual (alternativa):** vincule a identidade explicitamente usando credenciais de migração:
 
 ```bash
 node scripts/link-saml-user.mjs usuario@empresa.com <object-id-do-usuario-no-Entra>

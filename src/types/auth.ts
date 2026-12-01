@@ -12,6 +12,8 @@ export interface UserProfile {
   role: AppRole;
   /** Senha redefinida pelo admin: o usuário precisa trocá-la antes de usar o painel. */
   must_change_password?: boolean;
+  /** Lista de administração: já existe vínculo com uma conta Microsoft (Entra ID). */
+  microsoft_linked?: boolean;
   created_at: string;
   updated_at: string;
 }

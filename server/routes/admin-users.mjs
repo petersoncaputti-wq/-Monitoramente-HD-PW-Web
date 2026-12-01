@@ -1,6 +1,8 @@
 import { Router } from 'express';
+import { randomBytes } from 'node:crypto';
 import { hashPassword, passwordPolicyError, publicUser, requireAdmin, requireUser } from '../auth.mjs';
 import { query, withTransaction } from '../db.mjs';
+import { samlConfig } from '../services/saml.service.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LAST_ADMIN_ERROR = 'O sistema precisa de pelo menos um administrador ativo.';
@@ -25,13 +27,24 @@ export function createAdminUsersRouter({
   transaction = withTransaction,
   authenticate = requireUser,
   admin = requireAdmin,
+  saml = samlConfig,
 } = {}) {
   const router = Router();
   router.use(authenticate, admin);
 
   router.get('/', async (_request, response) => {
-    const result = await execute('select * from app_users order by email asc');
-    response.json(result.rows.map(publicUser));
+    let result;
+    try {
+      result = await execute(
+        `select u.*, exists(select 1 from app_saml_identities i where i.user_id = u.id) as microsoft_linked
+           from app_users u order by u.email asc`,
+      );
+    } catch (error) {
+      // Banco sem a migração SAML: lista sem o status do vínculo Microsoft.
+      if (error?.code !== '42P01') throw error;
+      result = await execute('select * from app_users order by email asc');
+    }
+    response.json(result.rows.map((row) => ({ ...publicUser(row), microsoft_linked: row.microsoft_linked === true })));
   });
 
   router.post('/', async (request, response) => {
@@ -41,8 +54,20 @@ export function createAdminUsersRouter({
     const fullName = String(request.body?.fullName ?? '').trim() || null;
     const password = String(request.body?.password ?? '');
     const role = request.body?.role === 'admin' ? 'admin' : 'user';
+    // Acesso somente Microsoft: senha local aleatória, que ninguém conhece. O vínculo com o
+    // Entra é criado no primeiro login (mesmo e-mail). Pode ganhar senha depois, via redefinição.
+    const microsoftOnly = request.body?.microsoftOnly === true;
 
-    const policyError = passwordPolicyError(password);
+    if (microsoftOnly) {
+      let enabled = false;
+      try {
+        enabled = Boolean(saml());
+      } catch {
+        enabled = false;
+      }
+      if (!enabled) throw new AdminUserError(400, 'O login Microsoft não está habilitado. Defina uma senha inicial.');
+    }
+    const policyError = microsoftOnly ? null : passwordPolicyError(password);
     if (!email || policyError) {
       response.status(400).json({ error: email ? policyError : 'Informe o e-mail do usuário.' });
       return;
@@ -52,7 +77,7 @@ export function createAdminUsersRouter({
       `insert into app_users (email, full_name, password_hash, role)
        values ($1, $2, $3, $4)
        returning *`,
-      [email, fullName, await hashPassword(password), role],
+      [email, fullName, await hashPassword(microsoftOnly ? randomBytes(32).toString('base64url') : password), role],
     );
     response.status(201).json(publicUser(result.rows[0]));
   });
@@ -108,6 +133,15 @@ export function createAdminUsersRouter({
     response.status(204).end();
   });
 
+  // Remove o vínculo com a conta Microsoft. No próximo login Microsoft, o vínculo é refeito
+  // pelo e-mail (se o vínculo automático estiver ativo).
+  router.delete('/microsoft-link', async (request, response) => {
+    const id = String(request.body?.id ?? '').trim();
+    if (!UUID.test(id)) throw new AdminUserError(400, 'ID de usuário inválido.');
+    await execute('delete from app_saml_identities where user_id = $1', [id]);
+    response.status(204).end();
+  });
+
   router.delete('/', async (request, response) => {
     const id = String(request.body?.id ?? '').trim();
     if (!UUID.test(id)) throw new AdminUserError(400, 'ID de usuário inválido.');
@@ -130,6 +164,8 @@ export function createAdminUsersRouter({
 
   router.use((error, _request, response, next) => {
     if (error instanceof AdminUserError) return response.status(error.status).json({ error: error.message });
+    if (error.code === '42P01')
+      return response.status(503).json({ error: 'A estrutura do login Microsoft ainda não foi criada no banco.' });
     if (error.code === '23505') return response.status(409).json({ error: 'Já existe um usuário com este e-mail.' });
     next(error);
   });

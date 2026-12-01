@@ -104,7 +104,9 @@ export function createSamlRouter({
         const { profile, loggedOut } = await client.validatePostResponseAsync({ SAMLResponse: req.body.SAMLResponse });
         if (loggedOut) throw new Error('Unexpected logout');
         const identity = verifiedEntraIdentity(profile, req.samlConfig);
-        const user = await repository.findUser(identity.tenant, identity.objectId);
+        let user = await repository.findUser(identity.tenant, identity.objectId);
+        if (!user && req.samlConfig.autoLinkByEmail)
+          user = await repository.linkByEmail(identity.tenant, identity.objectId, identity.emails);
         if (!user) return res.redirect(303, '/?saml_error=access_denied');
         const token = await issueSession(user.id, { expiresAt: identity.expiresAt });
         sessionCookie(res, token);

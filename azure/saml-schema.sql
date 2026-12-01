@@ -1,4 +1,5 @@
--- Vínculos explícitos: nunca concede acesso por coincidência de e-mail ou grupo.
+-- Vínculos tenant + Object ID ↔ usuário local. Criados pelo script de vínculo ou no primeiro
+-- login (e-mail da asserção assinada = e-mail de um único usuário local ativo, SAML_AUTO_LINK_EMAIL).
 create table if not exists public.app_saml_identities (
   tenant_id uuid not null,
   object_id uuid not null,

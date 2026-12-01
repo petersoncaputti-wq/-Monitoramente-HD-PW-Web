@@ -83,6 +83,9 @@ export function samlConfig(env = process.env) {
     idpIssuer: `https://sts.windows.net/${tenant}/`,
     entryPoint: `https://login.microsoftonline.com/${tenant}/saml2`,
     callbackUrl: `${origin.origin}/api/auth/saml/acs`,
+    // Primeiro login de usuário sem vínculo: liga o Object ID ao usuário local ativo com o
+    // mesmo e-mail (UPN/e-mail da asserção assinada). Desligue com SAML_AUTO_LINK_EMAIL=false.
+    autoLinkByEmail: env.SAML_AUTO_LINK_EMAIL?.trim().toLowerCase() !== 'false',
     idpCert: activeCertificates,
     privateKey,
     publicCert,
@@ -138,6 +141,21 @@ export function createSamlRepository(execute = query) {
         [tenant, objectId],
       );
       return result.rows[0] || null;
+    },
+    // Vínculo no primeiro login: somente se existir exatamente um usuário local ativo com um
+    // dos e-mails da asserção e ele ainda não tiver vínculo neste tenant. Nunca substitui
+    // vínculos existentes (qualquer conflito de chave é ignorado e o acesso é negado).
+    async linkByEmail(tenant, objectId, emails) {
+      if (!emails?.length) return null;
+      await execute(
+        `insert into app_saml_identities(tenant_id,object_id,user_id)
+        select $1,$2,u.id from app_users u
+        where lower(u.email)=any($3::text[]) and u.is_active=true
+          and (select count(*) from app_users x where lower(x.email)=any($3::text[]) and x.is_active=true)=1
+        on conflict do nothing`,
+        [tenant, objectId, emails],
+      );
+      return this.findUser(tenant, objectId);
     },
   };
 }
@@ -198,5 +216,18 @@ export function verifiedEntraIdentity(profile, config, now = Date.now()) {
   const sessionEnd = assertion?.AuthnStatement?.[0]?.$?.SessionNotOnOrAfter;
   const expiresAt = Math.min(now + 8 * 60 * 60_000, sessionEnd ? Date.parse(sessionEnd) : Infinity);
   if (!Number.isFinite(expiresAt) || expiresAt <= now) throw new SamlAccessError('Sessão corporativa expirada.');
-  return { tenant: tenant.toLowerCase(), objectId: objectId.toLowerCase(), expiresAt };
+  // UPN (claim "name") e e-mail, como o Entra envia por padrão. Só valores únicos e com
+  // formato de e-mail; listas (claims duplicadas) são ignoradas.
+  const emails = [
+    profile['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name'],
+    profile['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress'],
+  ]
+    .filter((value) => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()))
+    .map((value) => value.trim().toLowerCase());
+  return {
+    tenant: tenant.toLowerCase(),
+    objectId: objectId.toLowerCase(),
+    emails: [...new Set(emails)],
+    expiresAt,
+  };
 }

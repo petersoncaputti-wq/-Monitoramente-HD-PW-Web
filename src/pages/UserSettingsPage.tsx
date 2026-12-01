@@ -3,8 +3,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import {
   createAdminUser,
   deleteAdminUser,
+  getSamlStatus,
   listAdminUserProfiles,
   resetAdminUserPassword,
+  unlinkAdminUserMicrosoft,
   updateAdminUser,
   updateMyPassword,
   updateMyProfile,
@@ -16,6 +18,7 @@ interface UserFormState {
   fullName: string;
   password: string;
   role: AppRole;
+  microsoftOnly: boolean;
 }
 
 const emptyUserForm: UserFormState = {
@@ -23,6 +26,7 @@ const emptyUserForm: UserFormState = {
   fullName: '',
   password: '',
   role: 'user',
+  microsoftOnly: false,
 };
 
 export function UserSettingsPage() {
@@ -37,6 +41,7 @@ export function UserSettingsPage() {
   const [resetRequireChange, setResetRequireChange] = useState(true);
   const [status, setStatus] = useState<'idle' | 'loading' | 'saving' | 'error'>('idle');
   const [message, setMessage] = useState('');
+  const [samlEnabled, setSamlEnabled] = useState(false);
 
   const selectedUser = useMemo(() => users.find((user) => user.id === selectedUserId) ?? null, [selectedUserId, users]);
 
@@ -74,6 +79,7 @@ export function UserSettingsPage() {
       fullName: user.full_name ?? '',
       password: '',
       role: user.role,
+      microsoftOnly: false,
     });
     setMessage('');
   }
@@ -95,12 +101,17 @@ export function UserSettingsPage() {
             id: selectedUser.id,
             role: userForm.role,
           })
-        : await createAdminUser(accessToken, userForm);
+        : await createAdminUser(accessToken, {
+            ...userForm,
+            microsoftOnly: samlEnabled && userForm.microsoftOnly,
+          });
 
       setUsers((currentUsers) => {
         const exists = currentUsers.some((user) => user.id === savedUser.id);
         const nextUsers = exists
-          ? currentUsers.map((user) => (user.id === savedUser.id ? savedUser : user))
+          ? currentUsers.map((user) =>
+              user.id === savedUser.id ? { ...savedUser, microsoft_linked: user.microsoft_linked } : user,
+            )
           : [...currentUsers, savedUser];
 
         return nextUsers.sort((a, b) => a.email.localeCompare(b.email));
@@ -111,9 +122,14 @@ export function UserSettingsPage() {
         fullName: savedUser.full_name ?? '',
         password: '',
         role: savedUser.role,
+        microsoftOnly: false,
       });
       setStatus('idle');
-      setMessage('Usuário salvo.');
+      setMessage(
+        !selectedUser && samlEnabled
+          ? 'Usuário salvo. Ele já pode usar "Entrar com Microsoft" com este e-mail corporativo; o vínculo é feito no primeiro acesso.'
+          : 'Usuário salvo.',
+      );
     } catch (error) {
       setStatus('error');
       setMessage(
@@ -192,6 +208,41 @@ export function UserSettingsPage() {
     }
   }
 
+  async function handleUnlinkMicrosoft(user: UserProfile) {
+    if (!accessToken) {
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `Desvincular a conta Microsoft de ${user.email}? No próximo login Microsoft, o vínculo será refeito pelo e-mail.`,
+    );
+
+    if (!confirmed) {
+      return;
+    }
+
+    setStatus('saving');
+    setMessage('');
+
+    try {
+      await unlinkAdminUserMicrosoft(accessToken, user.id);
+      setUsers((currentUsers) =>
+        currentUsers.map((currentUser) =>
+          currentUser.id === user.id ? { ...currentUser, microsoft_linked: false } : currentUser,
+        ),
+      );
+      setStatus('idle');
+      setMessage('Conta Microsoft desvinculada.');
+    } catch (error) {
+      setStatus('error');
+      setMessage(
+        error instanceof Error && error.message
+          ? `Não foi possível desvincular: ${error.message}`
+          : 'Não foi possível desvincular.',
+      );
+    }
+  }
+
   async function handlePersonalSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -237,6 +288,17 @@ export function UserSettingsPage() {
   useEffect(() => {
     setPersonalName(profile?.full_name ?? '');
   }, [profile?.full_name]);
+
+  useEffect(() => {
+    if (profile?.role !== 'admin') return;
+    let active = true;
+    void getSamlStatus().then((enabled) => {
+      if (active) setSamlEnabled(enabled);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile?.role]);
 
   useEffect(() => {
     void loadUsers();
@@ -384,8 +446,9 @@ export function UserSettingsPage() {
                 type="password"
                 value={userForm.password}
                 onChange={(event) => setUserForm({ ...userForm, password: event.target.value })}
-                required={!selectedUser}
-                disabled={Boolean(selectedUser)}
+                required={!selectedUser && !userForm.microsoftOnly}
+                disabled={Boolean(selectedUser) || userForm.microsoftOnly}
+                placeholder={userForm.microsoftOnly ? 'Não necessária' : undefined}
                 minLength={12}
                 className="mt-2 w-full rounded-2xl border border-brand-100 bg-white px-4 py-3 text-sm outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-100 disabled:bg-surface-50 disabled:text-surface-500"
               />
@@ -403,6 +466,26 @@ export function UserSettingsPage() {
                 <option value="admin">Administrador</option>
               </select>
             </label>
+
+            {samlEnabled && !selectedUser ? (
+              <div className="md:col-span-4">
+                <label className="inline-flex items-center gap-2 text-sm text-surface-700">
+                  <input
+                    type="checkbox"
+                    checked={userForm.microsoftOnly}
+                    onChange={(event) =>
+                      setUserForm({ ...userForm, microsoftOnly: event.target.checked, password: '' })
+                    }
+                    className="h-4 w-4 rounded border-brand-200 text-brand-700 focus:ring-brand-100"
+                  />
+                  Acesso somente pela conta Microsoft (sem senha local)
+                </label>
+                <p className="mt-1 text-xs text-surface-500">
+                  Para o login Microsoft, use o e-mail corporativo do usuário (o mesmo com que ele entra na Microsoft).
+                  O vínculo é feito automaticamente no primeiro acesso.
+                </p>
+              </div>
+            ) : null}
 
             <div className="flex flex-wrap gap-2 md:col-span-4">
               <button
@@ -473,6 +556,7 @@ export function UserSettingsPage() {
                   <th className="px-4 py-3 font-semibold">Email</th>
                   <th className="px-4 py-3 font-semibold">Nome</th>
                   <th className="px-4 py-3 font-semibold">Permissão</th>
+                  {samlEnabled ? <th className="px-4 py-3 font-semibold">Microsoft</th> : null}
                   <th className="px-4 py-3 font-semibold">Ações</th>
                 </tr>
               </thead>
@@ -482,6 +566,27 @@ export function UserSettingsPage() {
                     <td className="px-4 py-3">{user.email}</td>
                     <td className="px-4 py-3">{user.full_name || '-'}</td>
                     <td className="px-4 py-3">{user.role === 'admin' ? 'Administrador' : 'Usuário padrão'}</td>
+                    {samlEnabled ? (
+                      <td className="px-4 py-3">
+                        {user.microsoft_linked ? (
+                          <span className="inline-flex items-center gap-2">
+                            <span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">
+                              Vinculado
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleUnlinkMicrosoft(user)}
+                              disabled={status === 'saving'}
+                              className="text-xs font-semibold text-surface-500 underline hover:text-red-700 disabled:opacity-50"
+                            >
+                              Desvincular
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="text-xs text-surface-500">Aguardando 1º acesso</span>
+                        )}
+                      </td>
+                    ) : null}
                     <td className="px-4 py-3">
                       <div className="flex flex-wrap gap-2">
                         <button

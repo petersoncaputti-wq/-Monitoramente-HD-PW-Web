@@ -6,7 +6,7 @@ try {
   const role = process.env.DB_APP_USER?.trim() || process.env.DB_USER?.trim();
   if (role) {
     const identifier = `"${role.replaceAll('"', '""')}"`;
-    await pool.query(`grant select on public.app_saml_identities to ${identifier}`);
+    await pool.query(`grant select,insert,delete on public.app_saml_identities to ${identifier}`);
     await pool.query(`grant select,insert,delete on public.app_saml_flows,public.app_saml_requests to ${identifier}`);
   }
   console.log('Estrutura SAML criada/verificada. Login permanece sujeito à configuração SAML_ENABLED.');

@@ -33,6 +33,16 @@ app.use(
   '/admin-users',
   createAdminUsersRouter({ execute, transaction, authenticate: sessions.requireUser, admin: requireAdmin }),
 );
+app.use(
+  '/admin-users-saml',
+  createAdminUsersRouter({
+    execute,
+    transaction,
+    authenticate: sessions.requireUser,
+    admin: requireAdmin,
+    saml: () => ({ tenant: 'teste' }),
+  }),
+);
 app.use((error, _req, res, _next) => {
   console.error(error);
   res.status(500).json({ error: 'interno' });
@@ -197,6 +207,24 @@ try {
   assert.equal((await login('usuario@teste.local', ADMIN_PASSWORD)).status, 401);
   assert.equal((await login('usuario@teste.local', RESET_PASSWORD)).status, 200);
   assert.equal((await call('GET', '/auth/me', { cookie: admin2.cookie })).status, 200, 'sessão do admin segue válida');
+
+  // 9. Usuário "somente Microsoft": exige SAML habilitado e não tem senha local utilizável.
+  const microsoftOnly = (path) =>
+    call('POST', path, {
+      cookie: admin2.cookie,
+      body: { email: 'corporativo@teste.local', microsoftOnly: true },
+    });
+  assert.equal((await microsoftOnly('/admin-users')).status, 400, 'SAML desabilitado');
+  const corporate = await microsoftOnly('/admin-users-saml');
+  assert.equal(corporate.status, 201);
+  assert.equal((await login('corporativo@teste.local', 'qualquer-senha-123')).status, 401);
+  const listed = await call('GET', '/admin-users', { cookie: admin2.cookie });
+  assert.equal(listed.status, 200);
+  assert.equal(listed.body.find((user) => user.email === 'corporativo@teste.local').microsoft_linked, false);
+  assert.equal(
+    (await call('DELETE', '/admin-users/microsoft-link', { cookie: admin2.cookie, body: { id: 'x' } })).status,
+    400,
+  );
 
   // 9. "Exigir troca no próximo acesso": só /auth/me e /auth/password atendem até a troca.
   const TEMP_PASSWORD = 'senha-temporaria-123';
