@@ -11,6 +11,7 @@ const KartadoTicketsPage = lazy(() =>
   import('@/pages/KartadoTicketsPage').then((m) => ({ default: m.KartadoTicketsPage })),
 );
 const KartadoEcoPage = lazy(() => import('@/pages/KartadoEcoPage').then((m) => ({ default: m.KartadoEcoPage })));
+const PropellerPage = lazy(() => import('@/pages/PropellerPage').then((m) => ({ default: m.PropellerPage })));
 const TotvsPage = lazy(() => import('@/pages/TotvsPage').then((m) => ({ default: m.TotvsPage })));
 const UserSettingsPage = lazy(() => import('@/pages/UserSettingsPage').then((m) => ({ default: m.UserSettingsPage })));
 
@@ -61,6 +62,11 @@ export function DashboardPage() {
 
     if (requestedPath === '/totvs') {
       navigate(DASHBOARD_ROUTES.totvs, { replace: true });
+      return;
+    }
+
+    if (requestedPath === '/propeller') {
+      navigate(DASHBOARD_ROUTES.propeller, { replace: true });
       return;
     }
 
@@ -167,6 +173,19 @@ export function DashboardPage() {
               </span>
               <span className="font-semibold text-surface-900" aria-current="page">
                 Chamados
+              </span>
+            </>
+          ) : activeTab === 'propeller' ? (
+            <>
+              <span aria-hidden="true" className="text-brand-300">
+                /
+              </span>
+              <span>Propeller</span>
+              <span aria-hidden="true" className="text-brand-300">
+                /
+              </span>
+              <span className="font-semibold text-surface-900" aria-current="page">
+                Levantamentos
               </span>
             </>
           ) : isKartadoPage ? (
@@ -302,6 +321,8 @@ export function DashboardPage() {
               }
             />
           ) : null}
+
+          {activeTab === 'propeller' ? <PropellerPage canManage={profile?.role === 'admin'} /> : null}
 
           {activeTab === 'kartadoAudit' ? <KartadoPage area="audit" /> : null}
           {activeTab === 'kartadoHealth' ? <KartadoPage area="health" /> : null}

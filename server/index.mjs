@@ -27,6 +27,8 @@ import reportingMapRouter from './routes/kartado-reporting-map.mjs';
 import { auditWorker } from './services/kartado-audit-jobs.mjs';
 import { persistentInventory } from './services/kartado-inventory-snapshots.mjs';
 import { mapWorker } from './services/kartado-map-snapshots.mjs';
+import propellerRouter from './routes/propeller.mjs';
+import { propellerStore } from './services/propeller.service.mjs';
 
 const app = express();
 const port = Number(process.env.PORT || 8080);
@@ -79,9 +81,11 @@ app.use('/api/kartado-audit', auditRouter);
 app.use('/api/kartado-inventory', inventoryRouter);
 app.use('/api/kartado-reporting-details', reportingDetailsRouter);
 app.use('/api/kartado-reporting-map', reportingMapRouter);
+app.use('/api/propeller', propellerRouter);
 auditWorker.start();
 persistentInventory.start();
 mapWorker.start();
+propellerStore.start();
 
 if (existsSync(distPath)) {
   app.use(express.static(distPath, { index: false }));

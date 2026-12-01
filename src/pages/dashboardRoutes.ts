@@ -9,10 +9,12 @@ export type DashboardTab =
   | 'kartadoEco'
   | 'kartadoTickets'
   | 'totvs'
+  | 'propeller'
   | 'settings';
 
 export const DASHBOARD_ROUTES: Record<DashboardTab, string> = {
   totvs: '/totvs/chamados',
+  propeller: '/propeller/levantamentos',
   storage: '/projectwise/armazenamento',
   projectWiseUsers: '/projectwise/usuarios-pw',
   tickets: '/projectwise/chamados',
@@ -25,6 +27,7 @@ export const DASHBOARD_ROUTES: Record<DashboardTab, string> = {
 
 export const DASHBOARD_TAB_LABELS: Record<DashboardTab, string> = {
   totvs: 'Chamados',
+  propeller: 'Levantamentos',
   storage: 'Armazenamento',
   projectWiseUsers: 'Usuários PW',
   tickets: 'Chamados',
