@@ -30,6 +30,10 @@ const RUNTIME_PATHS = [
   // Idem para os chamados Kartado (coluna responsible_id das notificações por e-mail).
   'scripts/migrate-kartado-tickets.mjs',
   'azure/kartado-tickets-schema.sql',
+  // Login SAML/Entra ID: estrutura (migrate-saml) e vínculo usuário local ↔ Object ID.
+  'scripts/migrate-saml.mjs',
+  'scripts/link-saml-user.mjs',
+  'azure/saml-schema.sql',
 ];
 
 if (!existsSync(join(root, 'dist', 'index.html'))) {
