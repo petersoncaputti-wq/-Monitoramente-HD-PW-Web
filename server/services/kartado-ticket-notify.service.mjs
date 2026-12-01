@@ -223,13 +223,21 @@ export function createTicketNotifier({
 } = {}) {
   let warned = false;
   return async function notify({ before = null, after, actor }) {
+    // Logs de diagnóstico: cada salvamento registra o que foi decidido e o resultado do envio.
+    const tag = `[chamados-kartado] Chamado ${after.case_number || after.id} (${before ? 'edição' : 'criação'} por ${actor.email || actor.id})`;
     const plan = planNotifications({ before, after, actorId: actor.id });
-    if (!plan.length) return [];
+    if (!plan.length) {
+      log.info(
+        `${tag}: nenhum e-mail a enviar (responsável=${after.responsible_id || 'não definido'}, criador=${after.created_by}; quem age não é notificado e edições sem mudança são ignoradas).`,
+      );
+      return [];
+    }
     if (!sendMail) {
       if (!warned) log.warn('[chamados-kartado] SMTP não configurado (SMTP_HOST/SMTP_FROM); e-mails não enviados.');
       warned = true;
       return [];
     }
+    log.info(`${tag}: ${plan.length} e-mail(s) planejado(s): ${plan.map((p) => `${p.kind}→${p.userId}`).join(', ')}.`);
     const users = await execute(
       'select id, email, full_name from app_users where id = any($1::uuid[]) and is_active = true',
       [plan.map((p) => p.userId)],
@@ -241,13 +249,22 @@ export function createTicketNotifier({
     const sent = [];
     for (const { userId, kind } of plan) {
       const user = byId.get(userId);
-      if (!user?.email) continue;
+      if (!user?.email) {
+        log.warn(`${tag}: destinatário ${userId} (${kind}) ignorado: usuário inativo, inexistente ou sem e-mail.`);
+        continue;
+      }
       const message = buildMessage({ kind, ticket: after, before, actorName, link });
       try {
-        await sendMail({ to: user.email, ...message });
+        const info = await sendMail({ to: user.email, ...message });
         sent.push({ to: user.email, kind });
+        log.info(
+          `${tag}: e-mail ${kind} enviado a ${user.email}; servidor respondeu: ${info?.response || 'ok'} ${info?.messageId || ''}`.trim(),
+        );
       } catch (error) {
-        log.error(`[chamados-kartado] Falha ao enviar e-mail (${kind}) do chamado ${after.id}: ${error.message}`);
+        const detail = [error.code, error.responseCode].filter(Boolean).join(' ');
+        log.error(
+          `${tag}: falha ao enviar e-mail ${kind} a ${user.email}${detail ? ` [${detail}]` : ''}: ${error.message}`,
+        );
       }
     }
     return sent;

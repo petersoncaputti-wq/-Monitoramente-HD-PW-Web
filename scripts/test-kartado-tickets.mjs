@@ -77,7 +77,7 @@ const notifier = createTicketNotifier({
     mails.push(message);
   },
   appOrigin: 'https://painel.example.com/',
-  log: { warn() {}, error() {} },
+  log: { info() {}, warn() {}, error() {} },
 });
 const settle = async () => {
   await Promise.all(pending.splice(0));
