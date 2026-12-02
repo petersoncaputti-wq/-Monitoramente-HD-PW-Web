@@ -1,6 +1,14 @@
 import { Router } from 'express';
 import { randomBytes } from 'node:crypto';
-import { hashPassword, passwordPolicyError, publicUser, requireAdmin, requireUser } from '../auth.mjs';
+import {
+  hashPassword,
+  parseSystems,
+  passwordPolicyError,
+  publicUser,
+  requireAdmin,
+  requireUser,
+  SYSTEMS,
+} from '../auth.mjs';
 import { query, withTransaction } from '../db.mjs';
 import { samlConfig } from '../services/saml.service.mjs';
 
@@ -20,6 +28,15 @@ async function assertKeepsAnAdmin(run, targetId) {
   const admins = await run(`select id from app_users where role = 'admin' and is_active = true order by id for update`);
   const targetIsAdmin = admins.rows.some((row) => row.id === targetId);
   if (targetIsAdmin && admins.rows.length <= 1) throw new AdminUserError(409, LAST_ADMIN_ERROR);
+}
+
+// Painéis liberados. Administrador vê todos (a lista gravada fica completa);
+// usuário padrão precisa de pelo menos um.
+function systemsFor(role, value) {
+  if (role === 'admin') return [...SYSTEMS];
+  const systems = parseSystems(value);
+  if (!systems?.length) throw new AdminUserError(400, 'Selecione pelo menos um painel para o usuário.');
+  return systems;
 }
 
 // Configuração SAML inválida conta como desabilitada.
@@ -66,6 +83,7 @@ export function createAdminUsersRouter({
     // Acesso somente Microsoft: senha local aleatória, que ninguém conhece. O vínculo com o
     // Entra é criado no primeiro login (mesmo e-mail). Pode ganhar senha depois, via redefinição.
     const microsoftOnly = request.body?.microsoftOnly === true;
+    const systems = systemsFor(role, request.body?.systems);
 
     if (microsoftOnly && !samlEnabled(saml))
       throw new AdminUserError(400, 'O login Microsoft não está habilitado. Defina uma senha inicial.');
@@ -76,10 +94,16 @@ export function createAdminUsersRouter({
     }
 
     const result = await execute(
-      `insert into app_users (email, full_name, password_hash, role)
-       values ($1, $2, $3, $4)
+      `insert into app_users (email, full_name, password_hash, role, allowed_systems)
+       values ($1, $2, $3, $4, $5)
        returning *`,
-      [email, fullName, await hashPassword(microsoftOnly ? randomBytes(32).toString('base64url') : password), role],
+      [
+        email,
+        fullName,
+        await hashPassword(microsoftOnly ? randomBytes(32).toString('base64url') : password),
+        role,
+        systems,
+      ],
     );
     response.status(201).json(publicUser(result.rows[0]));
   });
@@ -89,14 +113,15 @@ export function createAdminUsersRouter({
     const fullName = String(request.body?.fullName ?? '').trim() || null;
     const role = request.body?.role === 'admin' ? 'admin' : 'user';
     if (!UUID.test(id)) throw new AdminUserError(400, 'ID de usuário inválido.');
+    const systems = systemsFor(role, request.body?.systems);
 
     const user = await transaction(async (client) => {
       const run = (text, values) => client.query(text, values);
       if (role !== 'admin') await assertKeepsAnAdmin(run, id);
       const result = await run(
-        `update app_users set full_name = $1, role = $2, updated_at = now()
-          where id = $3 returning *`,
-        [fullName, role, id],
+        `update app_users set full_name = $1, role = $2, allowed_systems = $3, updated_at = now()
+          where id = $4 returning *`,
+        [fullName, role, systems, id],
       );
       return result.rows[0];
     });
@@ -168,6 +193,10 @@ export function createAdminUsersRouter({
     if (error instanceof AdminUserError) return response.status(error.status).json({ error: error.message });
     if (error.code === '42P01')
       return response.status(503).json({ error: 'A estrutura do login Microsoft ainda não foi criada no banco.' });
+    if (error.code === '42703')
+      return response
+        .status(503)
+        .json({ error: 'A liberação de painéis ainda não foi criada no banco (rode npm run db:migrate).' });
     if (error.code === '23505') return response.status(409).json({ error: 'Já existe um usuário com este e-mail.' });
     next(error);
   });

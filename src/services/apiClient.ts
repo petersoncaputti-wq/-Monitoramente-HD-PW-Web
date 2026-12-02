@@ -1,4 +1,4 @@
-import type { AppRole, AuthSession, AuthUser, UserProfile } from '@/types/auth';
+import type { AppRole, AuthSession, AuthUser, SystemKey, UserProfile } from '@/types/auth';
 
 const SESSION_STORAGE_KEY = 'monitoramento-hd-pw.session';
 
@@ -108,15 +108,6 @@ export async function listUserProfiles(_accessToken: string): Promise<UserProfil
   return parseResponse<UserProfile[]>(await request('/api/admin-users'));
 }
 
-export async function updateUserRole(_accessToken: string, userId: string, role: AppRole): Promise<UserProfile> {
-  return parseResponse<UserProfile>(
-    await request('/api/admin-users', {
-      body: JSON.stringify({ id: userId, role }),
-      method: 'PATCH',
-    }),
-  );
-}
-
 export async function updateMyProfile(_accessToken: string, fullName: string): Promise<UserProfile> {
   return parseResponse<UserProfile>(
     await request('/api/auth/me', {
@@ -150,14 +141,21 @@ export async function listAdminUserProfiles(_accessToken: string): Promise<UserP
 
 export async function createAdminUser(
   _accessToken: string,
-  input: { email: string; fullName: string; password: string; role: AppRole; microsoftOnly?: boolean },
+  input: {
+    email: string;
+    fullName: string;
+    password: string;
+    role: AppRole;
+    microsoftOnly?: boolean;
+    systems: SystemKey[];
+  },
 ): Promise<UserProfile> {
   return adminUsersRequest<UserProfile>('POST', input);
 }
 
 export async function updateAdminUser(
   _accessToken: string,
-  input: { fullName: string; id: string; role: AppRole },
+  input: { fullName: string; id: string; role: AppRole; systems: SystemKey[] },
 ): Promise<UserProfile> {
   return adminUsersRequest<UserProfile>('PATCH', input);
 }

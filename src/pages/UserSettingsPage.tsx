@@ -11,7 +11,7 @@ import {
   updateMyPassword,
   updateMyProfile,
 } from '@/services/apiClient';
-import type { AppRole, UserProfile } from '@/types/auth';
+import { SYSTEM_OPTIONS, type AppRole, type SystemKey, type UserProfile } from '@/types/auth';
 
 interface UserFormState {
   email: string;
@@ -19,6 +19,18 @@ interface UserFormState {
   password: string;
   role: AppRole;
   microsoftOnly: boolean;
+  systems: SystemKey[];
+}
+
+const ALL_SYSTEMS = SYSTEM_OPTIONS.map((option) => option.key);
+
+function systemsLabel(user: UserProfile) {
+  if (user.role === 'admin') return 'Todos';
+  const systems = user.systems ?? ALL_SYSTEMS;
+  if (!systems.length) return 'Nenhum';
+  return SYSTEM_OPTIONS.filter((option) => systems.includes(option.key))
+    .map((option) => option.label)
+    .join(', ');
 }
 
 const emptyUserForm: UserFormState = {
@@ -27,6 +39,7 @@ const emptyUserForm: UserFormState = {
   password: '',
   role: 'user',
   microsoftOnly: false,
+  systems: [],
 };
 
 export function UserSettingsPage() {
@@ -80,6 +93,7 @@ export function UserSettingsPage() {
       password: '',
       role: user.role,
       microsoftOnly: false,
+      systems: user.systems ?? ALL_SYSTEMS,
     });
     setMessage('');
   }
@@ -88,6 +102,12 @@ export function UserSettingsPage() {
     event.preventDefault();
 
     if (!accessToken) {
+      return;
+    }
+
+    if (userForm.role === 'user' && userForm.systems.length === 0) {
+      setStatus('error');
+      setMessage('Selecione pelo menos um painel para o usuário padrão.');
       return;
     }
 
@@ -100,6 +120,7 @@ export function UserSettingsPage() {
             fullName: userForm.fullName,
             id: selectedUser.id,
             role: userForm.role,
+            systems: userForm.systems,
           })
         : await createAdminUser(accessToken, {
             ...userForm,
@@ -123,6 +144,7 @@ export function UserSettingsPage() {
         password: '',
         role: savedUser.role,
         microsoftOnly: false,
+        systems: savedUser.systems ?? ALL_SYSTEMS,
       });
       setStatus('idle');
       setMessage(
@@ -467,6 +489,36 @@ export function UserSettingsPage() {
               </select>
             </label>
 
+            <fieldset className="md:col-span-4">
+              <legend className="text-sm font-medium text-surface-700">Painéis liberados</legend>
+              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2">
+                {SYSTEM_OPTIONS.map((option) => (
+                  <label key={option.key} className="inline-flex items-center gap-2 text-sm text-surface-700">
+                    <input
+                      type="checkbox"
+                      checked={userForm.role === 'admin' || userForm.systems.includes(option.key)}
+                      disabled={userForm.role === 'admin'}
+                      onChange={(event) =>
+                        setUserForm({
+                          ...userForm,
+                          systems: event.target.checked
+                            ? ALL_SYSTEMS.filter((key) => key === option.key || userForm.systems.includes(key))
+                            : userForm.systems.filter((key) => key !== option.key),
+                        })
+                      }
+                      className="h-4 w-4 rounded border-brand-200 text-brand-700 focus:ring-brand-100 disabled:opacity-60"
+                    />
+                    {option.label}
+                  </label>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-surface-500">
+                {userForm.role === 'admin'
+                  ? 'Administradores veem todos os painéis.'
+                  : 'O usuário padrão só vê os painéis marcados.'}
+              </p>
+            </fieldset>
+
             {samlEnabled && !selectedUser ? (
               <div className="md:col-span-4">
                 <label className="inline-flex items-center gap-2 text-sm text-surface-700">
@@ -556,6 +608,7 @@ export function UserSettingsPage() {
                   <th className="px-4 py-3 font-semibold">Email</th>
                   <th className="px-4 py-3 font-semibold">Nome</th>
                   <th className="px-4 py-3 font-semibold">Permissão</th>
+                  <th className="px-4 py-3 font-semibold">Painéis</th>
                   {samlEnabled ? <th className="px-4 py-3 font-semibold">Microsoft</th> : null}
                   <th className="px-4 py-3 font-semibold">Ações</th>
                 </tr>
@@ -566,6 +619,7 @@ export function UserSettingsPage() {
                     <td className="px-4 py-3">{user.email}</td>
                     <td className="px-4 py-3">{user.full_name || '-'}</td>
                     <td className="px-4 py-3">{user.role === 'admin' ? 'Administrador' : 'Usuário padrão'}</td>
+                    <td className="px-4 py-3">{systemsLabel(user)}</td>
                     {samlEnabled ? (
                       <td className="px-4 py-3">
                         {user.microsoft_linked ? (

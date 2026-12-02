@@ -5,6 +5,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { createSessionStore, hashPassword, requireAdmin } from '../server/auth.mjs';
 import { createAuthRouter } from '../server/routes/auth.mjs';
 import { createAdminUsersRouter } from '../server/routes/admin-users.mjs';
+import { createSystemAccess, systemForPath } from '../server/system-access.mjs';
 
 // Usa o schema real de usuários/sessões (trecho inicial de azure/schema.sql).
 const schema = readFileSync(new URL('../azure/schema.sql', import.meta.url), 'utf8');
@@ -28,6 +29,15 @@ const sessions = createSessionStore(execute);
 
 const app = express();
 app.use(express.json());
+app.use(createSystemAccess({ authenticate: sessions.authenticateRequest }));
+// Rotas de dados de mentira, uma por sistema, para testar a liberação de painéis.
+for (const path of [
+  '/api/propeller/resumo',
+  '/api/data/totvs-imports',
+  '/api/data/storage',
+  '/api/kartado-audit/config',
+])
+  app.get(path, sessions.requireUser, (_req, res) => res.json({ ok: true }));
 app.use('/auth', createAuthRouter({ execute, transaction, sessions, loginThrottle: pass, passwordThrottle: pass }));
 app.use(
   '/admin-users',
@@ -129,7 +139,10 @@ try {
 
   // 5. Último admin não pode ser rebaixado nem excluído.
   const adminCookie = first.cookie;
-  const demoteSelf = await call('PATCH', '/admin-users', { cookie: adminCookie, body: { id: adminId, role: 'user' } });
+  const demoteSelf = await call('PATCH', '/admin-users', {
+    cookie: adminCookie,
+    body: { id: adminId, role: 'user', systems: ['kartado'] },
+  });
   assert.equal(demoteSelf.status, 409);
   assert.match(demoteSelf.body.error, /pelo menos um administrador/);
   assert.equal((await call('DELETE', '/admin-users', { cookie: adminCookie, body: { id: adminId } })).status, 400);
@@ -144,18 +157,27 @@ try {
     (
       await call('POST', '/admin-users', {
         cookie: adminCookie,
-        body: { email: 'admin2@teste.local', password: 'outra-senha-forte-789' },
+        body: { email: 'admin2@teste.local', password: 'outra-senha-forte-789', systems: ['kartado'] },
       })
     ).status,
     409,
   );
   assert.equal(
-    (await call('POST', '/admin-users', { cookie: adminCookie, body: { email: 'x@teste.local', password: 'curta' } }))
-      .status,
+    (
+      await call('POST', '/admin-users', {
+        cookie: adminCookie,
+        body: { email: 'x@teste.local', password: 'curta', systems: ['kartado'] },
+      })
+    ).status,
     400,
   );
   assert.equal(
-    (await call('PATCH', '/admin-users', { cookie: adminCookie, body: { id: adminId, role: 'user' } })).status,
+    (
+      await call('PATCH', '/admin-users', {
+        cookie: adminCookie,
+        body: { id: adminId, role: 'user', systems: ['kartado'] },
+      })
+    ).status,
     200,
   );
   assert.equal(
@@ -167,12 +189,21 @@ try {
   // 7. O novo admin agora é o único: também protegido.
   const admin2 = await login('admin2@teste.local', 'outra-senha-forte-789');
   assert.equal(
-    (await call('PATCH', '/admin-users', { cookie: admin2.cookie, body: { id: created.body.id, role: 'user' } }))
-      .status,
+    (
+      await call('PATCH', '/admin-users', {
+        cookie: admin2.cookie,
+        body: { id: created.body.id, role: 'user', systems: ['kartado'] },
+      })
+    ).status,
     409,
   );
   assert.equal(
-    (await call('PATCH', '/admin-users', { cookie: admin2.cookie, body: { id: 'nao-e-uuid', role: 'user' } })).status,
+    (
+      await call('PATCH', '/admin-users', {
+        cookie: admin2.cookie,
+        body: { id: 'nao-e-uuid', role: 'user', systems: ['kartado'] },
+      })
+    ).status,
     400,
   );
   assert.equal(
@@ -183,7 +214,7 @@ try {
     (
       await call('PATCH', '/admin-users', {
         cookie: admin2.cookie,
-        body: { id: '00000000-0000-4000-8000-000000000000', role: 'user' },
+        body: { id: '00000000-0000-4000-8000-000000000000', role: 'user', systems: ['kartado'] },
       })
     ).status,
     404,
@@ -212,7 +243,7 @@ try {
   const microsoftOnly = (path) =>
     call('POST', path, {
       cookie: admin2.cookie,
-      body: { email: 'corporativo@teste.local', microsoftOnly: true },
+      body: { email: 'corporativo@teste.local', microsoftOnly: true, systems: ['kartado'] },
     });
   assert.equal((await microsoftOnly('/admin-users')).status, 400, 'SAML desabilitado');
   const corporate = await microsoftOnly('/admin-users-saml');
@@ -253,6 +284,72 @@ try {
   assert.equal((await call('PATCH', '/auth/me', { cookie: pending.cookie, body: { fullName: 'x' } })).status, 200);
   assert.equal((await login('usuario@teste.local', FINAL_PASSWORD)).body.profile.must_change_password, false);
 
+  // 10. Painéis por usuário: o padrão só acessa os sistemas liberados; admin acessa todos.
+  assert.equal(systemForPath('/api/data/totvs-imports'), 'totvs');
+  assert.equal(systemForPath('/api/data/pw-users/portal'), 'projectwise');
+  assert.equal(systemForPath('/API/Propeller/resumo/'), 'propeller');
+  assert.equal(systemForPath('/api/kartado-tickets/x'), 'kartado');
+  assert.equal(systemForPath('/api/propellerx'), null);
+  assert.equal(systemForPath('/api/auth/me'), null);
+  const createStandard = (body) => call('POST', '/admin-users', { cookie: admin2.cookie, body });
+  const PW_PASSWORD = 'senha-usuario-pw-123';
+  const noSystems = await createStandard({ email: 'pw@teste.local', password: PW_PASSWORD, role: 'user' });
+  assert.equal(noSystems.status, 400, 'usuário padrão precisa de ao menos um painel');
+  assert.equal(
+    (await createStandard({ email: 'pw@teste.local', password: PW_PASSWORD, systems: ['xyz'] })).status,
+    400,
+  );
+  const pwUser = await createStandard({
+    email: 'pw@teste.local',
+    password: PW_PASSWORD,
+    systems: ['projectwise', 'projectwise', 'invalido'],
+  });
+  assert.equal(pwUser.status, 201);
+  assert.deepEqual(pwUser.body.systems, ['projectwise']);
+  const pw = await login('pw@teste.local', PW_PASSWORD);
+  assert.deepEqual(pw.body.profile.systems, ['projectwise']);
+  assert.deepEqual((await call('GET', '/auth/me', { cookie: pw.cookie })).body.profile.systems, ['projectwise']);
+  assert.equal((await call('GET', '/api/data/storage', { cookie: pw.cookie })).status, 200);
+  const forbidden = await call('GET', '/api/data/totvs-imports', { cookie: pw.cookie });
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.body.code, 'SYSTEM_FORBIDDEN');
+  assert.equal((await call('GET', '/api/propeller/resumo', { cookie: pw.cookie })).status, 403);
+  assert.equal((await call('GET', '/api/kartado-audit/config', { cookie: pw.cookie })).status, 403);
+  assert.equal((await call('GET', '/api/propeller/resumo')).status, 401, 'sem sessão continua 401');
+  for (const path of ['/api/data/storage', '/api/data/totvs-imports', '/api/propeller/resumo'])
+    assert.equal((await call('GET', path, { cookie: admin2.cookie })).status, 200, `admin acessa ${path}`);
+  // A troca vale na hora, sem novo login.
+  const switched = await call('PATCH', '/admin-users', {
+    cookie: admin2.cookie,
+    body: { id: pwUser.body.id, role: 'user', systems: ['propeller'] },
+  });
+  assert.deepEqual(switched.body.systems, ['propeller']);
+  assert.equal((await call('GET', '/api/data/storage', { cookie: pw.cookie })).status, 403);
+  assert.equal((await call('GET', '/api/propeller/resumo', { cookie: pw.cookie })).status, 200);
+  assert.equal(
+    (
+      await call('PATCH', '/admin-users', {
+        cookie: admin2.cookie,
+        body: { id: pwUser.body.id, role: 'user', systems: [] },
+      })
+    ).status,
+    400,
+  );
+  // Promovido a admin: todos os painéis.
+  const promoted = await call('PATCH', '/admin-users', {
+    cookie: admin2.cookie,
+    body: { id: pwUser.body.id, role: 'admin' },
+  });
+  assert.deepEqual(promoted.body.systems, ['totvs', 'projectwise', 'kartado', 'propeller']);
+  // Quem já existia antes da coluna (default da migração) recebe todos; novos cadastros diretos, nenhum.
+  const legacy = await execute(`select column_default from information_schema.columns
+     where table_name = 'app_users' and column_name = 'allowed_systems'`);
+  assert.match(legacy.rows[0].column_default, /'\{\}'/);
+  assert.equal(
+    (await call('DELETE', '/admin-users', { cookie: admin2.cookie, body: { id: pwUser.body.id } })).status,
+    200,
+  );
+
   assert.equal((await call('DELETE', '/admin-users', { cookie: admin2.cookie, body: { id: userId } })).status, 200);
   const remainingAdmins = await execute(`select count(*)::int as n from app_users where role = 'admin' and is_active`);
   assert.equal(remainingAdmins.rows[0].n, 1);
@@ -262,5 +359,5 @@ try {
 }
 
 console.log(
-  'Auth: senha atual obrigatória, encerramento de outras sessões, política de senha, tempo constante no login, limpeza de sessões expiradas, redefinição de senha pelo admin, troca obrigatória no próximo acesso e proteção do último admin: OK.',
+  'Auth: senha atual obrigatória, encerramento de outras sessões, política de senha, tempo constante no login, limpeza de sessões expiradas, redefinição de senha pelo admin, troca obrigatória no próximo acesso, painéis por usuário e proteção do último admin: OK.',
 );

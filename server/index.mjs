@@ -17,6 +17,7 @@ import importsRouter from './routes/imports.mjs';
 import storageReadingsRouter from './routes/storage-readings.mjs';
 import { kartadoRouter } from './routes/kartado.mjs';
 import { requireUser } from './auth.mjs';
+import { createSystemAccess } from './system-access.mjs';
 import { httpErrorHandler } from './http-error.mjs';
 import totvsRouter from './routes/totvs.mjs';
 import ecoRouter from './routes/kartado-eco.mjs';
@@ -55,6 +56,8 @@ app.get('/api/health', async (_request, response) => {
   }
 });
 
+// Painéis por usuário: bloqueia as rotas de dados dos sistemas não liberados.
+app.use(createSystemAccess());
 app.use('/api/auth', authRouter);
 app.use('/api/auth/saml', samlRouter);
 app.use('/api/admin-users', adminUsersRouter);

@@ -25,9 +25,11 @@ function PageLoading() {
     </div>
   );
 }
+import { SYSTEM_OPTIONS } from '@/types/auth';
 import {
   DASHBOARD_ROUTES,
   DASHBOARD_TAB_LABELS,
+  DASHBOARD_TAB_SYSTEM,
   getDashboardTab,
   isProjectWiseTab,
   LEGACY_DASHBOARD_ROUTES,
@@ -40,12 +42,17 @@ export function DashboardPage() {
   const activeTab = getDashboardTab(location.pathname);
   const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
   const isHomePage = normalizedPath === '/';
-  const isProjectWisePage = isProjectWiseTab(activeTab);
+  // Servidor antigo (sem a lista) ou prévia local: todos os sistemas.
+  const allowedSystems = profile?.systems ?? SYSTEM_OPTIONS.map((option) => option.key);
+  const activeSystem = activeTab ? DASHBOARD_TAB_SYSTEM[activeTab] : null;
+  const canSeeActiveTab = !activeSystem || allowedSystems.includes(activeSystem);
+  const isProjectWisePage = isProjectWiseTab(activeTab) && canSeeActiveTab;
   const isKartadoPage =
-    activeTab === 'kartadoAudit' ||
-    activeTab === 'kartadoHealth' ||
-    activeTab === 'kartadoEco' ||
-    activeTab === 'kartadoTickets';
+    canSeeActiveTab &&
+    (activeTab === 'kartadoAudit' ||
+      activeTab === 'kartadoHealth' ||
+      activeTab === 'kartadoEco' ||
+      activeTab === 'kartadoTickets');
 
   useEffect(() => {
     const requestedTab = getDashboardTab(location.pathname);
@@ -92,7 +99,14 @@ export function DashboardPage() {
     }
 
     if (requestedTab === 'settings' && profile && profile.role !== 'admin') {
-      navigate(DASHBOARD_ROUTES.storage, { replace: true });
+      navigate('/', { replace: true });
+      return;
+    }
+
+    // Painel de um sistema não liberado ao usuário: volta para o início.
+    const requestedSystem = DASHBOARD_TAB_SYSTEM[requestedTab];
+    if (requestedSystem && profile?.systems && !profile.systems.includes(requestedSystem)) {
+      navigate('/', { replace: true });
     }
   }, [location.pathname, navigate, profile]);
 
@@ -311,28 +325,30 @@ export function DashboardPage() {
           </nav>
         ) : null}
 
-        {isHomePage ? <EngineeringSystemsHomePage /> : null}
-        <Suspense fallback={<PageLoading />}>
-          {activeTab === 'totvs' ? (
-            <TotvsPage
-              canManage={
-                profile?.role === 'admin' ||
-                (import.meta.env.DEV && import.meta.env.VITE_TOTVS_LOCAL_PREVIEW === 'true')
-              }
-            />
-          ) : null}
+        {isHomePage ? <EngineeringSystemsHomePage systems={allowedSystems} /> : null}
+        {canSeeActiveTab ? (
+          <Suspense fallback={<PageLoading />}>
+            {activeTab === 'totvs' ? (
+              <TotvsPage
+                canManage={
+                  profile?.role === 'admin' ||
+                  (import.meta.env.DEV && import.meta.env.VITE_TOTVS_LOCAL_PREVIEW === 'true')
+                }
+              />
+            ) : null}
 
-          {activeTab === 'propeller' ? <PropellerPage canManage={profile?.role === 'admin'} /> : null}
+            {activeTab === 'propeller' ? <PropellerPage canManage={profile?.role === 'admin'} /> : null}
 
-          {activeTab === 'kartadoAudit' ? <KartadoPage area="audit" /> : null}
-          {activeTab === 'kartadoHealth' ? <KartadoPage area="health" /> : null}
-          {activeTab === 'kartadoEco' ? <KartadoEcoPage /> : null}
-          {activeTab === 'kartadoTickets' ? <KartadoTicketsPage /> : null}
+            {activeTab === 'kartadoAudit' ? <KartadoPage area="audit" /> : null}
+            {activeTab === 'kartadoHealth' ? <KartadoPage area="health" /> : null}
+            {activeTab === 'kartadoEco' ? <KartadoEcoPage /> : null}
+            {activeTab === 'kartadoTickets' ? <KartadoTicketsPage /> : null}
 
-          {isProjectWiseTab(activeTab) ? <ProjectWisePage activeTab={activeTab} /> : null}
+            {isProjectWiseTab(activeTab) ? <ProjectWisePage activeTab={activeTab} /> : null}
 
-          {activeTab === 'settings' ? <UserSettingsPage /> : null}
-        </Suspense>
+            {activeTab === 'settings' ? <UserSettingsPage /> : null}
+          </Suspense>
+        ) : null}
       </div>
     </main>
   );

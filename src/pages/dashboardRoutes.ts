@@ -1,3 +1,5 @@
+import type { SystemKey } from '@/types/auth';
+
 // Rotas do painel: fonte única para a moldura (DashboardPage) e para as áreas
 // que navegam entre abas (ex.: ProjectWisePage).
 export type DashboardTab =
@@ -36,6 +38,20 @@ export const DASHBOARD_TAB_LABELS: Record<DashboardTab, string> = {
   kartadoEco: 'Acompanhamento',
   kartadoTickets: 'Chamados',
   settings: 'Configurações',
+};
+
+// Sistema de cada aba (a de configurações não pertence a nenhum).
+export const DASHBOARD_TAB_SYSTEM: Record<DashboardTab, SystemKey | null> = {
+  totvs: 'totvs',
+  propeller: 'propeller',
+  storage: 'projectwise',
+  projectWiseUsers: 'projectwise',
+  tickets: 'projectwise',
+  kartadoAudit: 'kartado',
+  kartadoHealth: 'kartado',
+  kartadoEco: 'kartado',
+  kartadoTickets: 'kartado',
+  settings: null,
 };
 
 export const LEGACY_DASHBOARD_ROUTES: Record<string, string> = {

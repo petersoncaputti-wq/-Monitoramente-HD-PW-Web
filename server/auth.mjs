@@ -3,6 +3,9 @@ import bcrypt from 'bcryptjs';
 import { query } from './db.mjs';
 
 const COOKIE_NAME = 'monitoramento_session';
+
+// Sistemas (painéis) que podem ser liberados por usuário. A checagem por rota fica em system-access.mjs.
+export const SYSTEMS = ['totvs', 'projectwise', 'kartado', 'propeller'];
 const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS || 1);
 
 function hashToken(token) {
@@ -84,7 +87,8 @@ export function createSessionStore(execute = query) {
     }
 
     const result = await execute(
-      `select u.id, u.email, u.full_name, u.role, u.must_change_password, u.created_at, u.updated_at
+      `select u.id, u.email, u.full_name, u.role, u.must_change_password, u.created_at, u.updated_at,
+              to_jsonb(u) -> 'allowed_systems' as allowed_systems
          from app_sessions s
          join app_users u on u.id = s.user_id
         where s.token_hash = $1
@@ -101,7 +105,8 @@ export function createSessionStore(execute = query) {
   function createRequireUser({ allowPendingPasswordChange = false } = {}) {
     return async function requireUser(request, response, next) {
       try {
-        const user = await authenticateRequest(request);
+        // Reaproveita o usuário já autenticado nesta requisição (ex.: pela checagem de sistema).
+        const user = request.user ?? (await authenticateRequest(request));
 
         if (!user) {
           response.status(401).json({ error: 'Sessão ausente ou expirada.' });
@@ -187,6 +192,23 @@ export function publicUser(user) {
     id: user.id,
     must_change_password: Boolean(user.must_change_password),
     role: user.role,
+    systems: userSystems(user),
     updated_at: user.updated_at,
   };
+}
+
+// Sistemas efetivos do usuário. Sem a coluna allowed_systems (banco ainda sem a
+// migração), mantém o comportamento anterior: todos.
+export function userSystems(user) {
+  if (!user) return [];
+  if (user.role === 'admin') return [...SYSTEMS];
+  const allowed = user.allowed_systems;
+  if (allowed == null) return [...SYSTEMS];
+  return SYSTEMS.filter((system) => Array.isArray(allowed) && allowed.includes(system));
+}
+
+/** Lista recebida do formulário → sistemas válidos, sem repetição; null se não for lista. */
+export function parseSystems(value) {
+  if (!Array.isArray(value)) return null;
+  return SYSTEMS.filter((system) => value.includes(system));
 }
