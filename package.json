@@ -22,6 +22,7 @@
     "test:rate-limit": "node scripts/test-rate-limit-ip.mjs",
     "test:saml": "node scripts/test-saml.mjs",
     "db:migrate-saml": "node --env-file=.env.local scripts/migrate-saml.mjs",
+    "db:migrate-panel-access": "node --env-file=.env.local scripts/migrate-panel-access.mjs",
     "auth:link-saml-user": "node --env-file=.env.local scripts/link-saml-user.mjs",
     "test:kartado-audit": "node scripts/test-kartado-audit.mjs",
     "test:kartado-router": "node scripts/test-kartado-router.mjs",

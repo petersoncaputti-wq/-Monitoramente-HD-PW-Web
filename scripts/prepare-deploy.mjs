@@ -34,6 +34,9 @@ const RUNTIME_PATHS = [
   'scripts/migrate-saml.mjs',
   'scripts/link-saml-user.mjs',
   'azure/saml-schema.sql',
+  // Painéis por usuário (coluna app_users.allowed_systems).
+  'scripts/migrate-panel-access.mjs',
+  'azure/panel-access-schema.sql',
 ];
 
 if (!existsSync(join(root, 'dist', 'index.html'))) {
