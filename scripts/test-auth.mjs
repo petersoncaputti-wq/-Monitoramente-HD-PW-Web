@@ -100,6 +100,19 @@ try {
     `e-mail inexistente respondeu rápido demais (${unknownEmailMs.toFixed(0)}ms vs ${wrongPasswordMs.toFixed(0)}ms)`,
   );
 
+  // O prazo da sessão não é reduzido por inatividade.
+  const limit = Date.now() + 2 * 60 * 60_000;
+  const token = await sessions.createSession(userId, { expiresAt: limit });
+  const cookie = 'monitoramento_session=' + token;
+  await execute("update app_sessions set created_at=now()-interval '45 minutes' where user_id=$1", [userId]);
+  const current = await call('GET', '/auth/me', { cookie });
+  assert.equal(current.status, 200);
+  assert.ok(current.body.remainingMs > 60 * 60_000);
+  assert.equal((await fetch(base + '/auth/me', { headers: { cookie, 'X-Panel-Tab': 'outra-aba' } })).status, 401);
+  await execute("update app_sessions set expires_at=now()-interval '1 second' where user_id=$1", [userId]);
+  assert.equal((await call('GET', '/auth/me', { cookie })).status, 401);
+  await sessions.deleteSession(token);
+
   // 2. Sessões expiradas são removidas no próximo login.
   await execute(
     `insert into app_sessions (token_hash, user_id, expires_at) values ('expirada', $1, now() - interval '1 day')`,

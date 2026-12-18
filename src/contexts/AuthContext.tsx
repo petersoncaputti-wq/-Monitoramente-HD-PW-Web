@@ -3,10 +3,9 @@ import type { ReactNode } from 'react';
 import type { AuthSession, UserProfile } from '@/types/auth';
 import {
   clearStoredSession,
-  getCurrentUser,
+  initialTabId,
   getMyProfile,
-  getStoredSession,
-  refreshSession,
+  loadTab,
   saveStoredSession,
   signInWithPassword,
   signOut,
@@ -26,10 +25,14 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+// Consumir o fragmento uma vez, inclusive com os efeitos duplicados do StrictMode.
+const initialId = initialTabId();
+const entryTab = initialId && /^[a-f0-9]{64}$/.test(initialId) ? initialId : null;
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<AuthSession | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
-  const [status, setStatus] = useState<AuthContextValue['status']>('loading');
+  const [status, setStatus] = useState<AuthContextValue['status']>(entryTab ? 'loading' : 'unauthenticated');
 
   const loadProfile = useCallback(async (accessToken: string, userId: string) => {
     const loadedProfile = await getMyProfile(accessToken, userId);
@@ -44,101 +47,87 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await loadProfile(session.accessToken, session.user.id);
   }, [loadProfile, session]);
 
-  const getValidAccessToken = useCallback(async () => {
-    if (!session) {
-      return null;
-    }
+  const getValidAccessToken = useCallback(async () => session?.accessToken ?? null, [session]);
 
-    if (session.expiresAt - Date.now() >= 60_000) {
-      return session.accessToken;
-    }
+  const lock = useCallback(() => {
+    clearStoredSession();
+    setSession(null);
+    setProfile(null);
+    setStatus('unauthenticated');
+  }, []);
 
-    try {
-      const refreshedSession = await refreshSession(session.refreshToken);
-      const nextSession = {
-        ...refreshedSession,
-        user: refreshedSession.user.id ? refreshedSession.user : session.user,
-      };
-
-      saveStoredSession(nextSession);
-      setSession(nextSession);
-      return nextSession.accessToken;
-    } catch {
-      clearStoredSession();
-      setSession(null);
-      setProfile(null);
-      setStatus('unauthenticated');
-      return null;
-    }
-  }, [session]);
+  const accept = useCallback((result: Awaited<ReturnType<typeof loadTab>>) => {
+    saveStoredSession(result.session);
+    setSession(result.session);
+    setProfile(result.profile);
+    setStatus('authenticated');
+  }, []);
 
   useEffect(() => {
-    let isMounted = true;
-
-    async function restoreSession() {
-      const storedSession = getStoredSession();
-
-      try {
-        const validSession =
-          !storedSession || storedSession.expiresAt - Date.now() < 60_000
-            ? await refreshSession(storedSession?.refreshToken ?? 'cookie-session')
-            : storedSession;
-        const user = await getCurrentUser(validSession.accessToken);
-        const nextSession = { ...validSession, user };
-
-        saveStoredSession(nextSession);
-
-        if (isMounted) {
-          setSession(nextSession);
-          await loadProfile(nextSession.accessToken, nextSession.user.id);
-          setStatus('authenticated');
-        }
-      } catch {
-        clearStoredSession();
-
-        if (isMounted) {
-          setSession(null);
-          setProfile(null);
-          setStatus('unauthenticated');
-        }
-      }
-    }
-
-    void restoreSession();
-
+    let active = true;
+    if (!entryTab) clearStoredSession();
+    else
+      void loadTab(entryTab).then(
+        (result) => {
+          if (active) accept(result);
+        },
+        () => {
+          if (active) lock();
+        },
+      );
     return () => {
-      isMounted = false;
+      active = false;
     };
-  }, [loadProfile]);
+  }, [accept, lock]);
 
   const login = useCallback(
     async (email: string, password: string) => {
       setStatus('loading');
-
       try {
-        const nextSession = await signInWithPassword(email, password);
-        setSession(nextSession);
-        await loadProfile(nextSession.accessToken, nextSession.user.id);
-        setStatus('authenticated');
+        accept(await signInWithPassword(email, password));
       } catch (error) {
-        setStatus('unauthenticated');
+        lock();
         throw error;
       }
     },
-    [loadProfile],
+    [accept, lock],
   );
 
   const logout = useCallback(async () => {
-    if (session) {
-      await signOut(session.accessToken).catch(() => undefined);
-    } else {
-      clearStoredSession();
-    }
+    lock();
+    if (session) await signOut(session.tabId).catch(() => undefined);
+  }, [session, lock]);
 
-    setSession(null);
-    setProfile(null);
-    setStatus('unauthenticated');
-  }, [session]);
+  useEffect(() => {
+    if (!session) return;
+    // O cookie é compartilhado pelo navegador. Outro login invalida a tela da aba anterior.
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('panel-session') : null;
+    if (channel) {
+      channel.onmessage = () => lock();
+      channel.postMessage('login');
+    }
+    const deadline = session.expiresAt;
+    let timer: number;
+    function check() {
+      window.clearTimeout(timer);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) lock();
+      else timer = window.setTimeout(check, Math.min(remaining, 2147483647));
+    }
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) lock();
+      else check();
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('pageshow', onShow);
+    return () => {
+      window.clearTimeout(timer);
+      channel?.close();
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, [session, lock]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

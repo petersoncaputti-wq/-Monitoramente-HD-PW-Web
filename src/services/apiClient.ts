@@ -3,6 +3,7 @@ import type { AppRole, AuthSession, AuthUser, SystemKey, UserProfile } from '@/t
 const SESSION_STORAGE_KEY = 'monitoramento-hd-pw.session';
 
 interface AuthResponse {
+  remainingMs: number;
   profile: UserProfile;
   user: AuthUser;
 }
@@ -40,17 +41,16 @@ function request(path: string, init: RequestInit = {}) {
   });
 }
 
-function toSession(result: AuthResponse): AuthSession {
-  return {
-    accessToken: 'cookie-session',
-    expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-    refreshToken: 'cookie-session',
-    user: result.user,
-  };
-}
-
-export function saveStoredSession(session: AuthSession) {
-  sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+// Só a aba que concluiu o login pode restaurar a interface em um reload.
+export function initialTabId() {
+  if (typeof window === 'undefined') return null;
+  const match = /^#saml=([a-f0-9]{64})$/.exec(location.hash);
+  if (match) {
+    history.replaceState(history.state, '', location.pathname + location.search);
+    return match[1];
+  }
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  return navigation?.type === 'reload' ? sessionStorage.getItem(SESSION_STORAGE_KEY) : null;
 }
 
 export function clearStoredSession() {
@@ -58,46 +58,34 @@ export function clearStoredSession() {
   localStorage.removeItem(SESSION_STORAGE_KEY);
 }
 
-export function getStoredSession(): AuthSession | null {
-  localStorage.removeItem(SESSION_STORAGE_KEY);
-  const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
-
-  if (!raw) return null;
-
-  try {
-    return JSON.parse(raw) as AuthSession;
-  } catch {
-    clearStoredSession();
-    return null;
-  }
-}
-
-export async function signInWithPassword(email: string, password: string): Promise<AuthSession> {
+export async function loadTab(tabId: string) {
+  const start = Date.now();
   const result = await parseResponse<AuthResponse>(
-    await request('/api/auth/login', {
-      body: JSON.stringify({ email, password }),
-      method: 'POST',
-    }),
+    await request('/api/auth/me', { headers: { 'X-Panel-Tab': tabId }, cache: 'no-store' }),
   );
-  const session = toSession(result);
-  saveStoredSession(session);
-  return session;
+  const session: AuthSession = {
+    tabId,
+    accessToken: 'cookie-session',
+    expiresAt: start + result.remainingMs,
+    user: result.user,
+  };
+  if (!(session.expiresAt > Date.now())) throw new Error('Sessão expirada.');
+  return { session, profile: result.profile };
 }
 
-export async function refreshSession(_refreshToken: string): Promise<AuthSession> {
-  const result = await parseResponse<AuthResponse>(await request('/api/auth/me'));
-  const session = toSession(result);
-  saveStoredSession(session);
-  return session;
+export function saveStoredSession(session: AuthSession) {
+  sessionStorage.setItem(SESSION_STORAGE_KEY, session.tabId);
 }
 
-export async function getCurrentUser(_accessToken: string): Promise<AuthUser> {
-  return (await parseResponse<AuthResponse>(await request('/api/auth/me'))).user;
+export async function signInWithPassword(email: string, password: string) {
+  const result = await parseResponse<{ tabId: string }>(
+    await request('/api/auth/login', { body: JSON.stringify({ email, password }), method: 'POST' }),
+  );
+  return loadTab(result.tabId);
 }
 
-export async function signOut(_accessToken: string) {
-  await parseResponse<void>(await request('/api/auth/logout', { method: 'POST' }));
-  clearStoredSession();
+export async function signOut(tabId: string) {
+  await parseResponse<void>(await request('/api/auth/logout', { method: 'POST', body: JSON.stringify({ tabId }) }));
 }
 
 export async function getMyProfile(_accessToken: string, _userId: string): Promise<UserProfile> {

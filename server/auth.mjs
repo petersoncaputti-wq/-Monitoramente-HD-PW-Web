@@ -12,6 +12,11 @@ function hashToken(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+// Identificador de correlação da aba. Nunca enviar o cookie ou o hash armazenado no banco.
+export function tabId(token) {
+  return hashToken('tab:' + token);
+}
+
 function readCookies(header = '') {
   return Object.fromEntries(
     header
@@ -27,10 +32,8 @@ export function getSessionToken(request) {
 }
 
 export function setSessionCookie(response, token) {
-  const maxAge = Math.max(1, SESSION_TTL_DAYS) * 24 * 60 * 60;
   response.cookie(COOKIE_NAME, token, {
     httpOnly: true,
-    maxAge: maxAge * 1000,
     sameSite: 'strict',
     secure: process.env.NODE_ENV === 'production',
   });
@@ -48,12 +51,12 @@ export function clearSessionCookie(response) {
 // os exports abaixo mantêm a API usada pelas rotas.
 export function createSessionStore(execute = query) {
   async function createSession(userId, options = {}) {
-    const token = randomBytes(32).toString('base64url');
     const defaultExpiry = Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
     const expiresAt = new Date(Math.min(defaultExpiry, options.expiresAt ?? defaultExpiry));
     if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= Date.now())
       throw new Error('Expiração de sessão inválida.');
 
+    const token = randomBytes(32).toString('base64url');
     // Limpeza oportunista: sessões expiradas não têm mais uso (índice em expires_at).
     await execute('delete from app_sessions where expires_at <= now()');
     await execute(
@@ -87,7 +90,7 @@ export function createSessionStore(execute = query) {
     }
 
     const result = await execute(
-      `select u.id, u.email, u.full_name, u.role, u.must_change_password, u.created_at, u.updated_at,
+      `select s.expires_at as session_expiry, u.id, u.email, u.full_name, u.role, u.must_change_password, u.created_at, u.updated_at,
               to_jsonb(u) -> 'allowed_systems' as allowed_systems
          from app_sessions s
          join app_users u on u.id = s.user_id

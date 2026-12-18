@@ -2,7 +2,7 @@ import { clientIpKeyGenerator } from '../rate-limit-ip.mjs';
 import express, { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import { randomBytes } from 'node:crypto';
-import { createSession, setSessionCookie } from '../auth.mjs';
+import { createSession, setSessionCookie, tabId } from '../auth.mjs';
 import {
   createSamlClient,
   createSamlRepository,
@@ -110,7 +110,7 @@ export function createSamlRouter({
         if (!user) return res.redirect(303, '/?saml_error=access_denied');
         const token = await issueSession(user.id, { expiresAt: identity.expiresAt });
         sessionCookie(res, token);
-        res.redirect(303, '/');
+        res.redirect(303, '/#saml=' + tabId(token));
       } catch {
         // Nunca registra o XML, claims, cookies ou mensagens do IdP em logs/respostas.
         res.redirect(303, '/?saml_error=login_failed');

@@ -9,6 +9,7 @@ import {
   passwordPolicyError,
   publicUser,
   setSessionCookie,
+  tabId,
   verifyPasswordOrDummy,
 } from '../auth.mjs';
 import { query, withTransaction } from '../db.mjs';
@@ -62,17 +63,24 @@ export function createAuthRouter({
 
     const token = await sessions.createSession(user.id);
     setSessionCookie(response, token);
-    response.json({ profile: publicUser(user), user: { email: user.email, id: user.id } });
+    response.json({ tabId: tabId(token), profile: publicUser(user), user: { email: user.email, id: user.id } });
   });
 
   router.post('/logout', async (request, response) => {
+    if (request.body?.tabId && request.body.tabId !== tabId(getSessionToken(request)))
+      return response.status(409).json({ error: 'Sessão alterada.' });
     await sessions.deleteSession(getSessionToken(request));
     clearSessionCookie(response);
     response.status(204).end();
   });
 
   router.get('/me', sessions.requireUserPendingPasswordOk, (request, response) => {
+    const expected = request.get('X-Panel-Tab');
+    if (expected && expected !== tabId(getSessionToken(request)))
+      return response.status(401).json({ error: 'Sessão ausente ou expirada.' });
+    response.set('Cache-Control', 'no-store');
     response.json({
+      remainingMs: new Date(request.user.session_expiry).getTime() - Date.now(),
       profile: publicUser(request.user),
       user: { email: request.user.email, id: request.user.id },
     });

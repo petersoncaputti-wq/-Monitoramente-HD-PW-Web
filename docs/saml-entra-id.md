@@ -67,6 +67,14 @@ Se o Entra exigir AuthnRequests assinadas, configure `SAML_SP_PRIVATE_KEY` e `SA
 - Sessão local nova, com duração máxima de oito horas ou o limite local/SessionNotOnOrAfter, prevalecendo o menor.
 - Limite de tentativas, limite de tamanho da resposta e mensagens públicas sem XML, claims ou segredos. Não habilite logs de depuração da biblioteca em produção.
 
+## Sessão por aba
+
+O retorno do Entra entrega um identificador de correlação no fragmento da URL. O painel remove o fragmento e guarda o identificador em sessionStorage. O cookie de autenticação permanece HttpOnly. Apenas uma recarga na mesma aba tenta restaurar o painel. Uma abertura normal mostra o login, mesmo com cookie válido. Navegadores que restauram uma aba como recarga podem recuperar seu armazenamento.
+
+O painel pode ficar aberto sem interação até o vencimento da sessão. O login local segue SESSION_TTL_DAYS. O login Microsoft também respeita o limite de oito horas e o prazo informado pelo Entra, prevalecendo o menor.
+
+Fechar a aba não garante revogação imediata do cookie no servidor. Para revogar a sessão imediatamente, use Sair.
+
 ## Limites e operação
 
 O logout encerra somente a sessão do painel e não implementa Single Logout (SLO). Cada novo login pelo botão Microsoft envia `ForceAuthn` ao Entra para solicitar nova autenticação, mesmo que exista uma sessão Microsoft no navegador. A forma de autenticação apresentada depende das políticas e dos métodos configurados no Entra; isso não garante uma nova solicitação de senha nem substitui MFA/Acesso Condicional. O acesso local continua habilitado; políticas do Entra não se aplicam a esse caminho. Exigir SSO para todos é uma decisão posterior, com política de recuperação própria.

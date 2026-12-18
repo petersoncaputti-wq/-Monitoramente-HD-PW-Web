@@ -107,6 +107,11 @@ try {
     assert.match(cookies, /Secure/);
     assert.match(cookies, /SameSite=None/);
     const xml = inflateRawSync(Buffer.from(location.searchParams.get('SAMLRequest'), 'base64')).toString();
+    assert.match(
+      xml,
+      /<samlp:AuthnRequest\b[^>]*\bForceAuthn="true"/,
+      'Cada login deve pedir nova autenticação ao Entra',
+    );
     const requestId = xml.match(/\bID="([^"]+)"/)[1];
     return { requestId, relay: location.searchParams.get('RelayState'), cookie: cookies.split(';')[0] };
   }
@@ -163,7 +168,9 @@ try {
   const flow = await start();
   const signed = responseFor(flow);
   const success = await post(flow, signed);
-  assert.equal(success.headers.get('Location'), '/');
+  const landing = success.headers.get('Location');
+  assert.match(landing, /^\/#saml=[a-f0-9]{64}$/);
+  assert.doesNotMatch(landing, /test-session/);
   assert.match(success.headers.get('Set-Cookie'), /monitoramento_session=test-session/);
   assert.equal(issued.length, 1);
   assert.equal(issued[0].id, userId);
@@ -209,7 +216,7 @@ try {
   const race = await start();
   const raceResponse = responseFor(race);
   const outcomes = await Promise.all([post(race, raceResponse), post(race, raceResponse)]);
-  assert.equal(outcomes.filter((result) => result.headers.get('Location') === '/').length, 1);
+  assert.equal(outcomes.filter((result) => result.headers.get('Location') === landing).length, 1);
   assert.equal(issued.length, 2);
   const cross = await start();
   const wrongFlowClient = createSamlClient(config, repository.cache(samlHash('unrelated-flow')));
@@ -236,10 +243,10 @@ try {
     '/?saml_error=access_denied',
   );
   assert.equal(await login({ objectId: newObjectId }), '/?saml_error=access_denied', 'sem e-mail não vincula');
-  assert.equal(await login({ objectId: newObjectId, emails: ['Novo@Empresa.test'] }), '/');
+  assert.equal(await login({ objectId: newObjectId, emails: ['Novo@Empresa.test'] }), landing);
   assert.equal(issued.at(-1).id, newUserId);
   assert.equal((await repository.findUser(tenant, newObjectId)).id, newUserId);
-  assert.equal(await login({ objectId: newObjectId }), '/', 'logins seguintes usam o Object ID');
+  assert.equal(await login({ objectId: newObjectId }), landing, 'logins seguintes usam o Object ID');
   // Outra conta Microsoft com o e-mail de um usuário já vinculado não toma o vínculo.
   assert.equal(
     await login({ objectId: '00000000-0000-4000-8000-000000000013', emails: ['novo@empresa.test'] }),

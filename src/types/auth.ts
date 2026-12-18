@@ -32,7 +32,7 @@ export interface UserProfile {
 
 export interface AuthSession {
   accessToken: string;
-  refreshToken: string;
+  tabId: string;
   expiresAt: number;
   user: AuthUser;
 }
