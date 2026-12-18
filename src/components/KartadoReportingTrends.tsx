@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { loadKartadoTrends } from '@/services/kartadoService';
+import type { TrendRow } from '@/utils/kartadoTrends';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useUnitReportings } from '@/hooks/useUnitReportings';
 import { auditToday } from '@/utils/kartadoAudit';
 import {
@@ -39,8 +41,77 @@ function Kpi({ label, value }: { label: string; value: string }) {
 }
 
 /** Séries temporais dos apontamentos da unidade, exibidas na Visão geral. */
-export function KartadoReportingTrends({ company }: { company: string }) {
-  const { items, total, busy, error, progress, partial, refresh } = useUnitReportings(company);
+export function KartadoReportingTrends({ company, aggregated = false }: { company: string; aggregated?: boolean }) {
+  return aggregated ? <AggregatedTrends company={company} /> : <DetailedTrends company={company} />;
+}
+
+function DetailedTrends({ company }: { company: string }) {
+  const result = useUnitReportings(company);
+  return <TrendCharts {...result} received={result.items.length} />;
+}
+
+function AggregatedTrends({ company }: { company: string }) {
+  const [reload, setReload] = useState(0);
+  const [result, setResult] = useState<{ items: TrendRow[]; total: number } | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  useEffect(() => {
+    let active = true;
+    loadKartadoTrends(company, reload > 0)
+      .then((data) => {
+        if (active) setResult(data);
+      })
+      .catch(() => {
+        if (active) setError('Não foi possível atualizar a evolução dos apontamentos.');
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [company, reload]);
+  function refresh() {
+    setBusy(true);
+    setError('');
+    setReload((n) => n + 1);
+  }
+  return (
+    <TrendCharts
+      items={result?.items ?? []}
+      total={result?.total ?? 0}
+      received={result?.total ?? 0}
+      busy={busy}
+      error={error}
+      progress="Calculando evolução..."
+      partial={false}
+      refresh={refresh}
+      aggregated
+    />
+  );
+}
+
+function TrendCharts({
+  items,
+  total,
+  received,
+  busy,
+  error,
+  progress,
+  partial,
+  refresh,
+  aggregated = false,
+}: {
+  items: TrendRow[];
+  total: number;
+  received: number;
+  busy: boolean;
+  error: string;
+  progress: string;
+  partial: boolean;
+  refresh: () => void;
+  aggregated?: boolean;
+}) {
   const [grouping, setGrouping] = useState<Grouping>('week');
   const today = auditToday();
   const data = useMemo(() => {
@@ -67,7 +138,11 @@ export function KartadoReportingTrends({ company }: { company: string }) {
             Evolução dos apontamentos{partial ? ' · resultado parcial' : ''}
           </h3>
           <p className="mt-1 text-sm text-surface-600" aria-live="polite">
-            {number(items.length)} de {number(total)} apontamentos recebidos.{' '}
+            {aggregated
+              ? received
+                ? number(received) + ' apontamentos. '
+                : ''
+              : number(received) + ' de ' + number(total) + ' apontamentos recebidos. '}
             {busy ? progress : error ? '' : 'Histórico completo, todas as origens.'}
           </p>
         </div>
@@ -77,10 +152,15 @@ export function KartadoReportingTrends({ company }: { company: string }) {
       </div>
       {error ? (
         <div role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-800">
-          {error} Os gráficos consideram somente os registros recebidos.
+          {error}{' '}
+          {aggregated
+            ? received
+              ? 'Exibindo a última consulta concluída.'
+              : ''
+            : 'Os gráficos consideram somente os registros recebidos.'}
         </div>
       ) : null}
-      {!items.length ? (
+      {error && !items.length ? null : !items.length ? (
         <p className="rounded-2xl border border-brand-100 p-6 text-sm text-surface-600">
           {busy ? 'Carregando apontamentos para os gráficos...' : 'Sem apontamentos para exibir nos gráficos.'}
         </p>

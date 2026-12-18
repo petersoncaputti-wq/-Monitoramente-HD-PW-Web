@@ -100,4 +100,22 @@ assert.deepEqual(
   ],
 );
 
+// As contagens por dia de criação e mês de execução devem produzir as
+// mesmas seis séries que o histórico detalhado, inclusive sem data e em ano bissexto.
+const grouped = [];
+for (const [field, series] of [
+  ['dataCriacao', 'created'],
+  ['dataExecucao', 'executed'],
+]) {
+  const buckets = new Map();
+  for (const row of items) {
+    if (!row[field] && series === 'executed') continue;
+    const key = series === 'created' ? row[field] : row[field].slice(0, 7) + '-01';
+    buckets.set(key, (buckets.get(key) || 0) + 1);
+  }
+  for (const [date, weight] of buckets) grouped.push({ [field]: date, weight, series });
+}
+for (const chart of [monthlyTrend, dailyTrend, weeklyTrend, quarterlyTrend, yearlyTrend, executionTrend]) {
+  assert.deepEqual(chart(grouped, today), chart(items, today), chart.name);
+}
 console.log('kartado trends: ok');

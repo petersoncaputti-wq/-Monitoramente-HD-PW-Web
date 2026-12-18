@@ -871,7 +871,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
   );
 
   // Databricks: usuários e equipes vêm da atividade (sem cadastro), e há "dados até".
-  const fromDatabricks = loadedConcessions.some((item) => Boolean(item.summary.dadosAte));
+  const fromDatabricks = loadedConcessions.some((item) => item.databricks || Boolean(item.summary.dadosAte));
   const usersLabel = fromDatabricks ? 'Usuários com atividade (30 dias)' : 'Usuários ativos';
   // "Dados até" por unidade (última alteração registrada na base de cada uma).
   const freshness = loadedConcessions.flatMap((item) =>
@@ -1300,7 +1300,11 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 <button
                   type="button"
                   onClick={() => void applyReportingFilters()}
-                  disabled={reportingsLoading || (!dateFrom && !dateTo && !origin.trim())}
+                  disabled={
+                    (loading && !detailedCompanies.has(selectedUuid)) ||
+                    reportingsLoading ||
+                    (!dateFrom && !dateTo && !origin.trim())
+                  }
                   className="rounded-xl bg-brand-700 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"
                 >
                   {reportingsLoading ? 'Consultando...' : 'Aplicar filtros'}
@@ -1329,9 +1333,9 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
               {selected.reportings.items.length < Number(selected.reportings.counts.totalApi || 0) ? (
                 <p className="mt-3 text-xs text-surface-600">
                   Consulta parcial: {formatNumber(selected.reportings.items.length)} de{' '}
-                  {formatNumber(Number(selected.reportings.counts.totalApi))} apontamentos. Gráficos e alertas de
-                  apontamentos consideram apenas os registros carregados. Refine o período e a origem para reduzir o
-                  resultado.
+                  {formatNumber(Number(selected.reportings.counts.totalApi))} apontamentos. A evolução temporal
+                  considera o histórico completo. Os gráficos por tipo e rodovia usam os registros carregados. Refine o
+                  período e a origem para reduzir o resultado.
                 </p>
               ) : null}
               {reportingsError ? (
@@ -1351,7 +1355,13 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 <MetricCard label="Apontamentos" value={Number(selected.summary.apontamentosTotal || 0)} />
                 <MetricCard
                   label={appliedFilters ? 'Saúde geral' : 'Saúde'}
-                  value={`${Number(selected.summary.saudeScore || 0)}/100`}
+                  value={
+                    selected.summary.saudeScore == null
+                      ? loading
+                        ? 'Carregando…'
+                        : 'Indisponível'
+                      : `${Number(selected.summary.saudeScore)}/100`
+                  }
                 />
               </div>
               {!appliedFilters ? (
@@ -1377,7 +1387,11 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 </div>
               ) : null}
               <KartadoUnitMap key={selectedUuid} company={selectedUuid} name={selected.company.name} />
-              <KartadoReportingTrends key={`trends-${selectedUuid}`} company={selectedUuid} />
+              <KartadoReportingTrends
+                key={`trends-${selectedUuid}`}
+                company={selectedUuid}
+                aggregated={selected.databricks}
+              />
               {fromDatabricks ? (
                 <>
                   <KartadoUnitRdo key={`rdo-${selectedUuid}`} company={selectedUuid} />

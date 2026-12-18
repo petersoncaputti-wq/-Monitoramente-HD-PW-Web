@@ -46,6 +46,7 @@ export interface KartadoAlert {
 }
 
 export interface KartadoConcessionDashboard {
+  databricks?: boolean;
   company: KartadoCompany;
   alerts?: KartadoAlert[];
   summary: Record<string, number | string | null>;
@@ -93,6 +94,7 @@ export async function loadKartadoConcession(
     companyUuid: company.uuid || company.id,
     companyName: company.name,
     summaryOnly: options.summaryOnly || false,
+    cardsOnly: options.summaryOnly === true,
     force: options.force || false,
   });
   if (!result.success || !result.dashboard) {
@@ -118,6 +120,13 @@ export async function loadKartadoHealth(
     throw new Error(result.error || `Saúde de ${company.name} indisponível.`);
   }
   return result.dashboard;
+}
+
+export function loadKartadoTrends(companyUuid: string, force: boolean) {
+  return request<{ items: import('@/utils/kartadoTrends').TrendRow[]; total: number }>('/trends', {
+    companyUuid,
+    force,
+  });
 }
 
 async function request<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {

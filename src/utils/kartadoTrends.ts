@@ -1,4 +1,9 @@
-import type { AuditItem } from '../services/kartadoAuditService';
+export type TrendRow = {
+  dataCriacao: string | null;
+  dataExecucao: string | null;
+  weight?: number;
+  series?: 'created' | 'executed';
+};
 
 // Séries temporais dos apontamentos. Datas são 'AAAA-MM-DD' (dia civil, sem fuso);
 // a aritmética usa UTC para que horário de verão e fuso do navegador não desloquem dias.
@@ -25,23 +30,25 @@ const monthKey = (index: number) =>
 const monthLabel = (index: number) => `${MONTHS[index % 12]}/${String(Math.floor(index / 12)).slice(2)}`;
 const monthFull = (index: number) => `${MONTHS[index % 12]}/${Math.floor(index / 12)}`;
 
-function count(items: AuditItem[], field: 'dataCriacao' | 'dataExecucao', bucket: (date: string) => string) {
+function count(items: TrendRow[], field: 'dataCriacao' | 'dataExecucao', bucket: (date: string) => string) {
   const counts = new Map<string, number>();
   let invalid = 0;
   for (const item of items) {
+    if (item.series && item.series !== (field === 'dataCriacao' ? 'created' : 'executed')) continue;
+    const weight = item.weight ?? 1;
     const date = item[field];
     if (!validDate(date)) {
-      invalid++;
+      invalid += weight;
       continue;
     }
     const key = bucket(date);
-    counts.set(key, (counts.get(key) || 0) + 1);
+    counts.set(key, (counts.get(key) || 0) + weight);
   }
   return { counts, invalid };
 }
 
 /** Criados por mês, do primeiro ao último mês com registro; meses intermediários entram com zero. */
-export function monthlyTrend(items: AuditItem[]) {
+export function monthlyTrend(items: TrendRow[]) {
   const { counts, invalid } = count(items, 'dataCriacao', (date) => date.slice(0, 7));
   const keys = [...counts.keys()].sort();
   const points: TrendPoint[] = [];
@@ -60,7 +67,7 @@ export function monthlyTrend(items: AuditItem[]) {
 }
 
 /** Criados por dia nos `days` dias que terminam em `today`, inclusive. */
-export function dailyTrend(items: AuditItem[], today: string, days = 30) {
+export function dailyTrend(items: TrendRow[], today: string, days = 30) {
   const { counts } = count(items, 'dataCriacao', (date) => date);
   const end = toTime(today);
   const weekday = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -77,7 +84,7 @@ export function dailyTrend(items: AuditItem[], today: string, days = 30) {
 }
 
 /** Criados por semana (segunda a domingo), nas `weeks` semanas que terminam na semana de `today`. */
-export function weeklyTrend(items: AuditItem[], today: string, weeks = 12) {
+export function weeklyTrend(items: TrendRow[], today: string, weeks = 12) {
   const monday = (date: string) => {
     const time = toTime(date);
     return toDate(time - ((new Date(time).getUTCDay() + 6) % 7) * DAY);
@@ -97,7 +104,7 @@ export function weeklyTrend(items: AuditItem[], today: string, weeks = 12) {
 }
 
 /** Criados por trimestre, nos `quarters` trimestres que terminam no trimestre de `today`. */
-export function quarterlyTrend(items: AuditItem[], today: string, quarters = 8) {
+export function quarterlyTrend(items: TrendRow[], today: string, quarters = 8) {
   const quarterIndex = (date: string) => Number(date.slice(0, 4)) * 4 + Math.floor((Number(date.slice(5, 7)) - 1) / 3);
   const { counts } = count(items, 'dataCriacao', (date) => String(quarterIndex(date)));
   const current = quarterIndex(today);
@@ -115,7 +122,7 @@ export function quarterlyTrend(items: AuditItem[], today: string, quarters = 8) 
 }
 
 /** Criados por ano, do primeiro ano com registro até o ano de `today`. */
-export function yearlyTrend(items: AuditItem[], today: string) {
+export function yearlyTrend(items: TrendRow[], today: string) {
   const { counts } = count(items, 'dataCriacao', (date) => date.slice(0, 4));
   const current = Number(today.slice(0, 4));
   const first = Math.min(current, ...[...counts.keys()].map(Number));
@@ -135,7 +142,7 @@ export function yearlyTrend(items: AuditItem[], today: string) {
  * Por mês, nos `months` meses que terminam no mês de `today`: `value` = criados no mês
  * (data de criação) e `value2` = executados no mês (data de execução).
  */
-export function executionTrend(items: AuditItem[], today: string, months = 6) {
+export function executionTrend(items: TrendRow[], today: string, months = 6) {
   const created = count(items, 'dataCriacao', (date) => date.slice(0, 7)).counts;
   const executed = count(items, 'dataExecucao', (date) => date.slice(0, 7)).counts;
   const current = monthIndex(today);

@@ -289,9 +289,9 @@ const healthCache = createBoundedCache({ max: 100, ttlMs: DASHBOARD_CACHE_TTL_MS
 // limitado pelas requisições simultâneas (e o companyUuid é validado).
 const healthInFlight = new Map();
 
-async function loadHealthDashboard(company, credentials) {
+async function loadHealthDashboard(company, credentials, force = false) {
   if (credentials.databricks) {
-    const d = await dbx.loadCompanyDashboard(company.uuid);
+    const d = await dbx.loadCompanyDashboard(company.uuid, { force });
     return buildConcessaoDashboard(
       company,
       { users: [], totalCount: 0 },
@@ -353,7 +353,7 @@ kartadoRouter.post('/health', async (req, res) => {
   if (typeof companyUuid !== 'string' || !UUID_LIKE.test(companyUuid)) {
     return res.status(400).json({ success: false, error: 'companyUuid inválido.' });
   }
-  const cached = healthCache.get(companyUuid);
+  const cached = credentials.databricks ? null : healthCache.get(companyUuid);
   if (!force && cached) {
     return res.json({ success: true, dashboard: cached.value, cache: { hit: true, expiresAt: cached.expiresAt } });
   }
@@ -363,6 +363,7 @@ kartadoRouter.post('/health', async (req, res) => {
       pending = loadHealthDashboard(
         { uuid: companyUuid, id: companyUuid, name: companyName || companyUuid },
         credentials,
+        force,
       );
       healthInFlight.set(companyUuid, pending);
       void pending.then(
@@ -375,6 +376,7 @@ kartadoRouter.post('/health', async (req, res) => {
       );
     }
     const dashboard = await pending;
+    if (credentials.databricks) return res.json({ success: true, dashboard });
     const entry = healthCache.set(companyUuid, dashboard);
     return res.json({ success: true, dashboard, cache: { hit: false, expiresAt: entry.expiresAt } });
   } catch (error) {
@@ -383,6 +385,7 @@ kartadoRouter.post('/health', async (req, res) => {
 });
 
 kartadoRouter.post('/dashboard', (req, res, next) => {
+  if (useDbx()) return next(); // Cache por sessão validada no serviço Databricks.
   const { companyUuid = '', summaryOnly = false, force = false } = req.body || {};
   const cacheKey = `${companyUuid}:${summaryOnly ? 'summary' : 'full'}`;
   const cached = dashboardCache.get(cacheKey);
@@ -419,10 +422,12 @@ kartadoRouter.post('/dashboard', async (req, res) => {
       }
       add('2', 'ok', `Concessão: ${selected.name}`);
       const t0 = Date.now();
-      // Sempre a carga completa: é rápida no Databricks e o resumo daria uma saúde diferente
-      // (sem os pilares de fotos e programações).
-      const d = await dbx.loadCompanyDashboard(selected.uuid);
-      add('3', 'ok', 'Carga Databricks completa', Date.now() - t0);
+      const cardsOnly = summaryOnly === true && req.body.cardsOnly === true;
+      const d = await dbx.loadCompanyDashboard(selected.uuid, {
+        summaryOnly: cardsOnly,
+        force: req.body.force === true,
+      });
+      add('3', 'ok', cardsOnly ? 'Cartões Databricks' : 'Carga Databricks completa', Date.now() - t0);
       const dash = buildConcessaoDashboard(
         selected,
         d.users,
@@ -433,6 +438,8 @@ kartadoRouter.post('/dashboard', async (req, res) => {
         d.reportingsMes,
         d.photos15d,
       );
+      dash.databricks = true;
+      if (cardsOnly) dash.summary.saudeScore = null;
       const payload = {
         success: true,
         ...DBX_SOURCE,
@@ -451,7 +458,6 @@ kartadoRouter.post('/dashboard', async (req, res) => {
         summaryOnly,
         log,
       };
-      if (res.locals.dashboardCacheKey) dashboardCache.set(res.locals.dashboardCacheKey, payload);
       return res.json(payload);
     } catch (err) {
       add(err.step || 'error', 'err', publicKartadoError(err).message);
@@ -857,12 +863,27 @@ function databricksOnly(req, res) {
   return companyUuid.toLowerCase();
 }
 
+kartadoRouter.post('/trends', async (req, res) => {
+  const companyUuid = databricksOnly(req, res);
+  if (!companyUuid) return;
+  try {
+    const data = await dbx.cachedUnit(companyUuid, 'trends', () => dbx.reportingTrends(companyUuid), {
+      force: req.body.force === true,
+      ttl: Math.min(DASHBOARD_CACHE_TTL_MS, 300000),
+    });
+    res.set('Cache-Control', 'no-store').json({ success: true, ...data });
+  } catch (err) {
+    sendKartadoError(res, err, 'trends');
+  }
+});
+
 kartadoRouter.post('/rdo', async (req, res) => {
   const companyUuid = databricksOnly(req, res);
   if (!companyUuid) return;
   const month = typeof req.body.month === 'string' ? req.body.month : '';
   try {
-    const data = await dbx.listRdos(companyUuid, { month });
+    const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : dbx.brtDay().slice(0, 7);
+    const data = await dbx.cachedUnit(companyUuid, 'rdo:' + period, () => dbx.listRdos(companyUuid, { month: period }));
     res.set('Cache-Control', 'no-store').json({ success: true, ...DBX_SOURCE, ...data });
   } catch (err) {
     sendKartadoError(res, err, 'rdo');
@@ -873,7 +894,7 @@ kartadoRouter.post('/contratos', async (req, res) => {
   const companyUuid = databricksOnly(req, res);
   if (!companyUuid) return;
   try {
-    const data = await dbx.listContracts(companyUuid);
+    const data = await dbx.cachedUnit(companyUuid, 'contracts', () => dbx.listContracts(companyUuid));
     res.set('Cache-Control', 'no-store').json({ success: true, ...DBX_SOURCE, ...data });
   } catch (err) {
     sendKartadoError(res, err, 'contratos');

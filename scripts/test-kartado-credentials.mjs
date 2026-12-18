@@ -81,10 +81,15 @@ const active = await setup({ ...cred, expiration_date: new Date(Date.now() + 600
 refuse = false;
 units = [[id, 'Test']];
 await active.query(id, sql);
+await active.cachedUnit(id, 'unit', async () => 42);
 const now = Date.now;
 try {
   Date.now = () => now() + 120000;
   assert.equal(active.hasCredential(id), false);
+  await assert.rejects(
+    active.cachedUnit(id, 'unit', async () => 43),
+    { httpStatus: 503 },
+  );
   await assert.rejects(active.query(id, sql), { httpStatus: 503 });
 } finally {
   Date.now = now;

@@ -15,6 +15,7 @@
  * Datas: o Databricks guarda em UTC; aqui tudo vira horário de Brasília.
  */
 
+import { createBoundedCache } from './bounded-cache.mjs';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { summarizeJobs, jobError } from './kartado.service.mjs';
@@ -320,7 +321,7 @@ const NOT_INVENTORY = `coalesce(occurrence_kind_occurrence, '') <> '2'`;
 // ── Concessões ───────────────────────────────────────────────────────────────
 export async function listCompanies() {
   const creds = [...configuredCredentials().values()];
-  const settled = await Promise.allSettled(creds.map((c) => withSlot(() => sessionFor(c))));
+  const settled = await Promise.allSettled(creds.map(async (c) => verifiedSession(c)));
   const value = [];
   for (const [i, result] of settled.entries()) {
     const uuid = creds[i].companyUuid;
@@ -540,13 +541,117 @@ async function sampleRows(companyUuid, where, params, limit) {
   return rows.map((r) => reportingRow(r, labels));
 }
 
+// O cache pertence à sessão já validada. A renovação do token descarta os dados
+// anteriores e toda leitura volta a verificar o vencimento da credencial.
+const unitCaches = new WeakMap();
+
+// Uma sessão já validada não precisa entrar na fila de consultas SQL.
+function verifiedSession(cred) {
+  credentialFor(cred.companyUuid);
+  const cached = sessions.get(cred);
+  return cached && cached.expiresAt > Date.now() + 300000 ? cached.pending : withSlot(() => sessionFor(cred));
+}
+const cacheTtl = Number(process.env.KARTADO_CACHE_TTL_MS || 600_000);
+export async function cachedUnit(
+  companyUuid,
+  key,
+  load,
+  { force = false, ttl = cacheTtl, complete = () => true } = {},
+) {
+  const cred = credentialFor(companyUuid);
+  const session = await verifiedSession(cred);
+  let state = unitCaches.get(session);
+  if (!state) {
+    state = { cache: createBoundedCache({ max: 24, ttlMs: cacheTtl }), pending: new Map() };
+    unitCaches.set(session, state);
+  }
+  if (force) state.cache.delete(key);
+  if (state.pending.has(key)) return state.pending.get(key);
+  const hit = state.cache.get(key);
+  if (hit) return hit.value;
+  const pending = Promise.resolve()
+    .then(load)
+    .then((value) => {
+      if (ttl > 0 && complete(value)) state.cache.set(key, value, ttl);
+      return value;
+    })
+    .finally(() => state.pending.delete(key));
+  state.pending.set(key, pending);
+  return pending;
+}
+
+// Mesmas datas civis de toBrt, inclusive antes de 2019. A unidade inteira
+// é agrupada sem fotos, descrições, paginação ou transferência de linhas individuais.
+export async function reportingTrends(companyUuid) {
+  const rows = await query(
+    companyUuid,
+    `
+    WITH base AS (
+      SELECT created_at_reportings, executed_at_reportings
+      FROM production.silver.apontamentos WHERE occurrence_kind_occurrence='90'
+    )
+    SELECT 'created' AS kind, date_format(created_at_reportings - INTERVAL 3 HOURS,'yyyy-MM-dd') AS day_key, COUNT(*) AS n
+    FROM base GROUP BY 2
+    UNION ALL
+    SELECT 'executed' AS kind, date_format(executed_at_reportings - INTERVAL 3 HOURS,'yyyy-MM-01') AS day_key, COUNT(*) AS n
+    FROM base WHERE executed_at_reportings IS NOT NULL GROUP BY 2`,
+  );
+  let total = 0;
+  const items = rows.map((row) => {
+    const weight = Number(row.n);
+    const created = row.kind === 'created';
+    if (created) total += weight;
+    return {
+      dataCriacao: created ? row.day_key : null,
+      dataExecucao: created ? null : row.day_key,
+      weight,
+      series: row.kind,
+    };
+  });
+  return { items, total };
+}
+
+export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, force = false, sampleSize = 100 } = {}) {
+  const day = brtDay();
+  if (force) {
+    // Atualizar dados também invalida as abas da unidade, inclusive coletas antigas em andamento.
+    const session = await verifiedSession(credentialFor(companyUuid));
+    unitCaches.delete(session);
+  }
+  const core = cachedUnit(
+    companyUuid,
+    'core:' + day + ':' + sampleSize,
+    () => loadDashboardCore(companyUuid, sampleSize),
+    { complete: (d) => !d.users.error && d.reportings.statusCounts !== null },
+  );
+  if (summaryOnly) return core;
+  const [base, extras] = await Promise.all([
+    core,
+    cachedUnit(
+      companyUuid,
+      'extras:' + day,
+      async () => {
+        const [inventory, job, firm, photos15d] = await Promise.all([
+          listInventoryCounts(null, companyUuid),
+          listJobProgress(null, companyUuid),
+          listFirmCounts(null, companyUuid),
+          listPhotosForCompany(null, companyUuid, { foundAtAfter: brtDay(15) }),
+        ]);
+        return { inventory, job, firm, photos15d };
+      },
+      { complete: (d) => Object.values(d).every((part) => !part?.error) },
+    ),
+  ]);
+  return { ...base, ...extras };
+}
+
 /**
  * Carga do dashboard de uma concessão em poucas consultas agregadas.
  * Devolve os mesmos blocos que kartado.service.mjs monta para
  * buildConcessaoDashboard: { users, reportings, inventory, job, firm, reportingsMes, photos15d }.
  * Contagens: apontamentos = monitoração ('90'); "uso" = todas as naturezas.
  */
-export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, sampleSize = 100 } = {}) {
+async function loadDashboardCore(companyUuid, sampleSize) {
   const t0 = Date.now();
   const monthStart = `${brtDay().slice(0, 7)}-01`;
   const local = LOCAL('found_at_reportings');
@@ -565,15 +670,11 @@ export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, s
     console.warn(`[Databricks/${step}] ${companyUuid.slice(0, 8)}… erro: ${e.message}`);
     return { error: e.message };
   };
-  const [counts, statuses, sample, users, inventory, job, firm, photos] = await Promise.all([
+  const [counts, statuses, sample, users] = await Promise.all([
     query(companyUuid, countsSql, { mes: monthStart }),
     query(companyUuid, statusSql).catch(fail('Status')),
-    sampleRows(companyUuid, `WHERE occurrence_kind_occurrence = '90'`, {}, summaryOnly ? 25 : sampleSize),
+    sampleRows(companyUuid, `WHERE occurrence_kind_occurrence = '90'`, {}, sampleSize),
     listUsers(null, companyUuid).catch(fail('Users')),
-    summaryOnly ? null : listInventoryCounts(null, companyUuid),
-    summaryOnly ? null : listJobProgress(null, companyUuid),
-    summaryOnly ? null : listFirmCounts(null, companyUuid),
-    summaryOnly ? null : listPhotosForCompany(null, companyUuid, { foundAtAfter: brtDay(15) }),
   ]);
   const c = counts[0] || {};
   const days = parseArray(c.dias);
@@ -603,16 +704,12 @@ export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, s
     },
   };
   console.log(
-    `[Databricks/Dashboard] ${companyUuid.slice(0, 8)}… ${monitoracao} monitorações / ${todos} registros (${summaryOnly ? 'resumo' : 'completo'}) ${Date.now() - t0}ms`,
+    `[Databricks/Dashboard] ${companyUuid.slice(0, 8)}… ${monitoracao} monitorações / ${todos} registros (resumo) ${Date.now() - t0}ms`,
   );
   return {
     users: users?.error ? { users: [], totalCount: 0, error: users.error } : users,
     reportings,
-    inventory,
-    job,
-    firm,
     reportingsMes,
-    photos15d: photos,
   };
 }
 
