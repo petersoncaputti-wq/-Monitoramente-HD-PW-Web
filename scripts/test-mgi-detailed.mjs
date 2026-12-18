@@ -6,13 +6,13 @@ import react from '@vitejs/plugin-react';
 import { resolve } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { parseTotvsXlsx } from '../server/services/totvs-xlsx.service.mjs';
-import { createTotvsRouter } from '../server/routes/totvs.mjs';
+import { parseMgiXlsx } from '../server/services/mgi-xlsx.service.mjs';
+import { createMgiRouter } from '../server/routes/mgi.mjs';
 
 const buffer = await readFile(process.argv[2]);
-const all = parseTotvsXlsx(buffer, 'all');
-const selected = parseTotvsXlsx(buffer, 'mentions');
-assert.equal(parseTotvsXlsx(buffer).tickets.length, 1716);
+const all = parseMgiXlsx(buffer, 'all');
+const selected = parseMgiXlsx(buffer, 'mentions');
+assert.equal(parseMgiXlsx(buffer).tickets.length, 1716);
 assert.equal(all.sourceCount, 1716);
 assert.equal(all.tickets.length, 1716);
 assert.equal(selected.tickets.length, 860);
@@ -20,15 +20,15 @@ assert.equal(new Set(all.tickets.map((r) => r['Caso n.º'])).size, 1716);
 assert.equal(all.tickets.filter((r) => r.Status === 'Fechado').length, 1607);
 assert.equal(all.tickets.filter((r) => r.Status === 'Resolvido').length, 37);
 assert.equal(all.tickets.filter((r) => ['Fechado', 'Resolvido'].includes(r.Status) && !r.Fechadoem).length, 12);
-assert.throws(() => parseTotvsXlsx(buffer, 'invalid'), /Recorte/);
-assert.throws(() => parseTotvsXlsx(Buffer.from('invalid')));
+assert.throws(() => parseMgiXlsx(buffer, 'invalid'), /Recorte/);
+assert.throws(() => parseMgiXlsx(Buffer.from('invalid')));
 
 let calls = [],
   failDelete = false;
 const app = express();
 app.use(
-  '/api/totvs',
-  createTotvsRouter({
+  '/api/mgi',
+  createMgiRouter({
     authenticate: (req, res, next) => {
       if (!req.headers['x-test-role']) return res.sendStatus(401);
       req.user = { role: req.headers['x-test-role'], id: 'test' };
@@ -46,7 +46,7 @@ app.use(
 );
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
-const url = `http://127.0.0.1:${server.address().port}/api/totvs`;
+const url = `http://127.0.0.1:${server.address().port}/api/mgi`;
 try {
   const remove = (role, confirmation) =>
     fetch(url, {
@@ -54,15 +54,15 @@ try {
       headers: { 'Content-Type': 'application/json', ...(role ? { 'x-test-role': role } : {}) },
       body: JSON.stringify({ confirmation }),
     });
-  assert.equal((await remove('', 'LIMPAR TOTVS')).status, 401);
-  assert.equal((await remove('user', 'LIMPAR TOTVS')).status, 403);
+  assert.equal((await remove('', 'LIMPAR MGI')).status, 401);
+  assert.equal((await remove('user', 'LIMPAR MGI')).status, 403);
   assert.equal((await remove('admin', 'wrong')).status, 400);
   assert.equal(calls.length, 0);
-  const deleted = await remove('admin', 'LIMPAR TOTVS');
+  const deleted = await remove('admin', 'LIMPAR MGI');
   assert.deepEqual(await deleted.json(), { deleted: 2 });
   assert.deepEqual(calls, ['DELETE FROM public.totvs_imports']);
   failDelete = true;
-  assert.equal((await remove('admin', 'LIMPAR TOTVS')).status, 403);
+  assert.equal((await remove('admin', 'LIMPAR MGI')).status, 403);
   const upload = (role) =>
     fetch(url, {
       method: 'POST',
@@ -153,7 +153,7 @@ try {
   assert.equal(boundary.averageResolutionHours, 2);
   assert.equal(getTicketsSummary(fixture).averageResolutionHours, 0, 'PW keeps business hours');
   const { TicketsTab } = await vite.ssrLoadModule('/src/components/TicketsTab.tsx');
-  const html = renderToStaticMarkup(React.createElement(TicketsTab, { rows: all.tickets, detailedTotvs: true }));
+  const html = renderToStaticMarkup(React.createElement(TicketsTab, { rows: all.tickets, detailedMgi: true }));
   for (const text of [
     'Grupo atribuído',
     'Prioridade',
@@ -179,9 +179,9 @@ try {
     '>72<',
   ])
     assert.ok(html.includes(text), text);
-  const { TotvsPage } = await vite.ssrLoadModule('/src/pages/TotvsPage.tsx');
-  assert.ok(renderToStaticMarkup(React.createElement(TotvsPage, { canManage: true })).includes('Limpar dados MGI'));
-  assert.ok(!renderToStaticMarkup(React.createElement(TotvsPage, { canManage: false })).includes('Limpar dados MGI'));
+  const { MgiPage } = await vite.ssrLoadModule('/src/pages/MgiPage.tsx');
+  assert.ok(renderToStaticMarkup(React.createElement(MgiPage, { canManage: true })).includes('Limpar dados MGI'));
+  assert.ok(!renderToStaticMarkup(React.createElement(MgiPage, { canManage: false })).includes('Limpar dados MGI'));
   console.log(
     'OK: XLSX real, recortes, totais, datas, horas corridas, preservação PW, renderização e autorização das rotas (banco simulado).',
   );

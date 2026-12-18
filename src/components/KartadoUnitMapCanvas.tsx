@@ -33,7 +33,7 @@ const displayModes = [
   {
     value: 'points',
     label: 'Pontos',
-    help: 'Mostra cada localização com cores por status: verde para concluídos, azul para em andamento, laranja para pendentes ou programados e cinza para outros. Clique em um ponto para consultar sua ficha; grupos numerados indicam a quantidade de apontamentos.',
+    help: 'Mostra cada localização com cores por status: verde para executados ou justificados, azul para em execução ou em análise, laranja para identificados ou programados e cinza para cancelados ou recusados. Clique em um ponto para consultar sua ficha; grupos numerados indicam a quantidade de apontamentos.',
   },
 ] as const;
 const imageryService = 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer';
@@ -516,10 +516,10 @@ export default function KartadoUnitMapCanvas({
       ) : (
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-surface-700" aria-label="Legenda dos pontos">
           {[
-            ['Executado / concluído', '#15803d'],
-            ['Em andamento', '#2563eb'],
-            ['Pendente / programado', '#d97706'],
-            ['Outros status', '#64748b'],
+            ['Executado / justificado', '#15803d'],
+            ['Em execução / em análise', '#2563eb'],
+            ['Identificado / programado', '#d97706'],
+            ['Cancelado / recusado', '#64748b'],
           ].map(([label, color]) => (
             <span key={label} className="inline-flex items-center gap-2">
               <span className="h-3 w-3 rounded-full" style={{ background: color }} />

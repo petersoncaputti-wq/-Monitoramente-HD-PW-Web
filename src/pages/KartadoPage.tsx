@@ -5,6 +5,7 @@ import { KartadoUnitReportings } from '@/components/KartadoUnitReportings';
 import { KartadoReportingTrends } from '@/components/KartadoReportingTrends';
 import { KartadoInventory } from '@/components/KartadoInventory';
 import { KartadoUnitMap } from '@/components/KartadoUnitMap';
+import { KartadoUnitContracts, KartadoUnitRdo } from '@/components/KartadoUnitOperations';
 import { InventoryCache, prefetchUnitInventory } from '@/services/kartadoInventoryService';
 import {
   loadKartadoCompanies,
@@ -101,6 +102,32 @@ const INACTIVE_UNITS = ['Sisobras Ecovias Noroeste Paulista', 'Sisobras Ecovias 
 
 function formatNumber(value: number) {
   return numberFormatter.format(Number.isFinite(value) ? value : 0);
+}
+
+// "Dados até": a Kartado carrega o Databricks a cada 3 h (6h às 20h30).
+function formatDataAte(value: string) {
+  return new Date(value).toLocaleString('pt-BR', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'America/Sao_Paulo',
+  });
+}
+
+// "Dados até": a carga mais recente entre as unidades. Sem aviso de unidade parada:
+// unidades com pouco movimento (ex.: Faixa de Domínio) geravam dúvida (pedido 2026-12-10).
+function DataFreshness({ units }: { units: Array<{ name: string; dadosAte: string }> }) {
+  if (!units.length) return null;
+  const dates = units.map((unit) => unit.dadosAte).sort();
+  const latest = dates[dates.length - 1];
+  return (
+    <div className="rounded-2xl border border-brand-100 bg-brand-50 px-4 py-3 text-sm text-surface-700">
+      <p>
+        Dados até <strong>{formatDataAte(latest)}</strong>. A Kartado atualiza a base a cada 3 horas, das 6h às 20h30.
+      </p>
+    </div>
+  );
 }
 
 function MetricCard({ label, value }: { label: string; value: number | string }) {
@@ -265,6 +292,11 @@ function AlertDetails({
       'novo',
       'new',
       'aguardando',
+      'identificado',
+      'programado',
+      'em execução',
+      'em análise',
+      'execução provisória',
     ];
     return reportings.filter((item) =>
       openStatuses.some((status) =>
@@ -750,7 +782,13 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
   const [healthConcessions, setHealthConcessions] = useState<Record<string, KartadoConcessionDashboard>>({});
   const [error, setError] = useState('');
 
+  // Só a carga mais recente atualiza a tela: o StrictMode (dev) e um "Atualizar" no meio
+  // de outra carga disparam duas, e a antiga somaria no contador ("12 de 6").
+  const refreshRun = useRef(0);
+
   async function refresh(force = false) {
+    const run = ++refreshRun.current;
+    const current = () => run === refreshRun.current;
     setLoading(true);
     setError('');
     setSelectedUuid('');
@@ -766,6 +804,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     setCompletedCount(0);
     try {
       const nextCompanies = await loadKartadoCompanies();
+      if (!current()) return;
       setCompanies(nextCompanies);
       if (!nextCompanies.length) throw new Error('A conta Kartado não possui concessões ativas disponíveis.');
 
@@ -774,19 +813,19 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
           const uuid = company.uuid || company.id || '';
           try {
             const concession = await loadKartadoConcession(company, { summaryOnly: true, force });
-            setConcessions((current) => ({ ...current, [uuid]: concession }));
+            if (current()) setConcessions((previous) => ({ ...previous, [uuid]: concession }));
           } catch (reason) {
             const message = reason instanceof Error ? reason.message : 'Unidade indisponível.';
-            setFailedCompanies((current) => ({ ...current, [uuid]: message }));
+            if (current()) setFailedCompanies((previous) => ({ ...previous, [uuid]: message }));
           } finally {
-            setCompletedCount((current) => current + 1);
+            if (current()) setCompletedCount((previous) => previous + 1);
           }
         }),
       );
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Não foi possível carregar o Kartado.');
+      if (current()) setError(reason instanceof Error ? reason.message : 'Não foi possível carregar o Kartado.');
     } finally {
-      setLoading(false);
+      if (current()) setLoading(false);
     }
   }
 
@@ -831,6 +870,16 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     [companies, concessions],
   );
 
+  // Databricks: usuários e equipes vêm da atividade (sem cadastro), e há "dados até".
+  const fromDatabricks = loadedConcessions.some((item) => Boolean(item.summary.dadosAte));
+  const usersLabel = fromDatabricks ? 'Usuários com atividade (30 dias)' : 'Usuários ativos';
+  // "Dados até" por unidade (última alteração registrada na base de cada uma).
+  const freshness = loadedConcessions.flatMap((item) =>
+    typeof item.summary.dadosAte === 'string' && item.summary.dadosAte
+      ? [{ name: item.company.name, dadosAte: item.summary.dadosAte }]
+      : [],
+  );
+
   const usersByCompany = loadedConcessions.map((item) => ({
     label: item.company.name,
     value: Number(item.summary.usuariosAtivos || 0),
@@ -870,12 +919,17 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     }
   }
 
+  // Trava síncrona: o estado healthLoading só muda no próximo render, e o StrictMode
+  // chamaria duas vezes (contador "12 de 6").
+  const healthInFlight = useRef(false);
+
   async function openHealthArea() {
-    if (healthLoading || !companies.length) return;
+    if (healthLoading || healthInFlight.current || !companies.length) return;
     const pending = companies.filter((company) => !healthConcessions[company.uuid || company.id || '']);
     setHealthCompleted(companies.length - pending.length);
     if (!pending.length) return;
 
+    healthInFlight.current = true;
     setHealthLoading(true);
     await Promise.allSettled(
       pending.map(async (company) => {
@@ -896,6 +950,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
         }
       }),
     );
+    healthInFlight.current = false;
     setHealthLoading(false);
   }
 
@@ -1067,23 +1122,25 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
 
       {area === 'audit' && companies.length ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <MetricCard label="Usuários ativos" value={totals.users} />
+          <MetricCard label={usersLabel} value={totals.users} />
           <MetricCard label="Apontamentos" value={totals.reportings} />
           <MetricCard label="Alertas" value={totals.alerts} />
           <MetricCard label="Críticos" value={totals.critical} />
         </div>
       ) : null}
 
+      {area === 'audit' ? <DataFreshness units={freshness} /> : null}
+
       {area === 'audit' && loadedConcessions.length ? (
         <div className="grid gap-5 xl:grid-cols-2">
           <ChartCard
-            title="Usuários ativos por unidade"
+            title={`${usersLabel} por unidade`}
             description="Comparativo das unidades já carregadas nesta atualização."
             data={[...usersByCompany].sort((a, b) => b.value - a.value)}
           />
           <ChartCard
             title="Apontamentos por unidade"
-            description="Volume total informado pela API para cada unidade carregada."
+            description="Volume total de cada unidade carregada."
             data={[...reportingsByCompany].sort((a, b) => b.value - a.value)}
           />
         </div>
@@ -1321,6 +1378,12 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
               ) : null}
               <KartadoUnitMap key={selectedUuid} company={selectedUuid} name={selected.company.name} />
               <KartadoReportingTrends key={`trends-${selectedUuid}`} company={selectedUuid} />
+              {fromDatabricks ? (
+                <>
+                  <KartadoUnitRdo key={`rdo-${selectedUuid}`} company={selectedUuid} />
+                  <KartadoUnitContracts key={`contratos-${selectedUuid}`} company={selectedUuid} />
+                </>
+              ) : null}
               <div className="grid gap-5 xl:grid-cols-2">
                 <ChartCard
                   title="Perfil dos usuários"
@@ -1333,7 +1396,11 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 />
                 <ChartCard
                   title="Apontamentos por status"
-                  description="Distribuição baseada nos registros retornados pela API."
+                  description={
+                    fromDatabricks
+                      ? 'Status de todas as monitorações da unidade (status do serviço na Kartado).'
+                      : 'Distribuição baseada nos registros retornados pela API.'
+                  }
                   data={(selected.reportings.byStatus || []).map((item) => ({ label: item.name, value: item.count }))}
                 />
                 <ChartCard
@@ -1348,8 +1415,9 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 />
               </div>
               <p className="rounded-2xl border border-brand-100 bg-brand-50 px-4 py-3 text-sm text-surface-700">
-                A API do Kartado não disponibiliza o histórico de login dos usuários; por isso, o painel não calcula
-                inatividade por último acesso.
+                {fromDatabricks
+                  ? 'Usuários e equipes contam quem registrou apontamentos nos últimos 30 dias: a base da Kartado não traz o cadastro completo nem o histórico de login.'
+                  : 'A API do Kartado não disponibiliza o histórico de login dos usuários; por isso, o painel não calcula inatividade por último acesso.'}
               </p>
             </div>
           ) : null}
@@ -1363,7 +1431,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                     setSearch(event.target.value);
                     setRemoteUsers(null);
                   }}
-                  placeholder="Buscar por nome, usuário ou e-mail"
+                  placeholder={fromDatabricks ? 'Buscar por nome' : 'Buscar por nome, usuário ou e-mail'}
                   className="min-w-0 flex-1 rounded-2xl border border-brand-100 px-4 py-3 text-sm"
                 />
                 <button
@@ -1372,30 +1440,52 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                   disabled={!search.trim() || searching}
                   className="rounded-2xl border border-brand-200 px-4 py-3 text-sm font-semibold text-brand-700 disabled:opacity-50"
                 >
-                  {searching ? 'Buscando...' : 'Buscar na API'}
+                  {searching ? 'Buscando...' : fromDatabricks ? 'Buscar' : 'Buscar na API'}
                 </button>
               </div>
               <div className="mt-4 overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
                   <thead className="border-b border-brand-100 text-xs uppercase tracking-wide text-surface-600">
-                    <tr>
-                      <th className="p-3">Risco</th>
-                      <th className="p-3">Nome</th>
-                      <th className="p-3">Usuário</th>
-                      <th className="p-3">E-mail</th>
-                      <th className="p-3">Expiração</th>
-                    </tr>
+                    {fromDatabricks ? (
+                      <tr>
+                        <th className="p-3">Nome</th>
+                        <th className="p-3">Equipes</th>
+                        <th className="p-3">Registros (30 dias)</th>
+                        <th className="p-3">Última atividade</th>
+                      </tr>
+                    ) : (
+                      <tr>
+                        <th className="p-3">Risco</th>
+                        <th className="p-3">Nome</th>
+                        <th className="p-3">Usuário</th>
+                        <th className="p-3">E-mail</th>
+                        <th className="p-3">Expiração</th>
+                      </tr>
+                    )}
                   </thead>
                   <tbody>
-                    {paginatedUsers.map((user, index) => (
-                      <tr key={user.id || index} className="border-b border-brand-50">
-                        <td className="p-3">{riskLabel(user)}</td>
-                        <td className="p-3 font-medium text-surface-900">{user.fullName || '—'}</td>
-                        <td className="p-3">{user.username || '—'}</td>
-                        <td className="p-3">{user.email || '—'}</td>
-                        <td className="p-3">{user.expirationDate || '—'}</td>
-                      </tr>
-                    ))}
+                    {paginatedUsers.map((user, index) =>
+                      user.activityOnly ? (
+                        <tr key={user.id || index} className="border-b border-brand-50">
+                          <td className="p-3 font-medium text-surface-900">{user.fullName || '—'}</td>
+                          <td className="p-3" title={user.equipes?.join(', ') || undefined}>
+                            {user.equipes?.length
+                              ? `${user.equipes.slice(0, 3).join(', ')}${user.equipes.length > 3 ? ` +${user.equipes.length - 3}` : ''}`
+                              : '—'}
+                          </td>
+                          <td className="p-3">{formatNumber(Number(user.registros || 0))}</td>
+                          <td className="p-3">{user.ultimaAtividade ? formatDataAte(user.ultimaAtividade) : '—'}</td>
+                        </tr>
+                      ) : (
+                        <tr key={user.id || index} className="border-b border-brand-50">
+                          <td className="p-3">{riskLabel(user)}</td>
+                          <td className="p-3 font-medium text-surface-900">{user.fullName || '—'}</td>
+                          <td className="p-3">{user.username || '—'}</td>
+                          <td className="p-3">{user.email || '—'}</td>
+                          <td className="p-3">{user.expirationDate || '—'}</td>
+                        </tr>
+                      ),
+                    )}
                   </tbody>
                 </table>
               </div>

@@ -521,7 +521,34 @@ export async function listJobProgress(token, companyUuid) {
       page_size: 100,
     });
     const { items, totalCount } = extractPage(payload, 100);
+    return summarizeJobs(items, totalCount, companyUuid, t0);
+  } catch (e) {
+    console.warn(`[Job] ${companyUuid.slice(0, 8)}… erro: ${e.message}`);
+    return jobError(e, t0);
+  }
+}
 
+export function jobError(e, t0) {
+  return {
+    totalJobs: null,
+    totalThisMonth: null,
+    avgProgress: null,
+    execRate: null,
+    dimProgramacoes: null,
+    concluidas: null,
+    emAndamento: null,
+    atrasadas: null,
+    totalReportingCount: null,
+    totalExecutedReportings: null,
+    jobsAtrasados: [],
+    latencyMs: Date.now() - t0,
+    error: e.message,
+  };
+}
+
+// Categorização e score das programações — compartilhado pela API e pelo Databricks.
+export function summarizeJobs(items, totalCount, companyUuid, t0 = Date.now()) {
+  {
     const now = new Date();
     const endOfToday = new Date(now);
     endOfToday.setHours(23, 59, 59, 999);
@@ -602,23 +629,6 @@ export async function listJobProgress(token, companyUuid) {
       jobsAtrasados,
       latencyMs: Date.now() - t0,
       error: null,
-    };
-  } catch (e) {
-    console.warn(`[Job] ${companyUuid.slice(0, 8)}… erro: ${e.message}`);
-    return {
-      totalJobs: null,
-      totalThisMonth: null,
-      avgProgress: null,
-      execRate: null,
-      dimProgramacoes: null,
-      concluidas: null,
-      emAndamento: null,
-      atrasadas: null,
-      totalReportingCount: null,
-      totalExecutedReportings: null,
-      jobsAtrasados: [],
-      latencyMs: Date.now() - t0,
-      error: e.message,
     };
   }
 }

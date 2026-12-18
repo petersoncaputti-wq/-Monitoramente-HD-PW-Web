@@ -10,12 +10,12 @@ import { dirname, join } from 'node:path';
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const TIMEOUT_MS = 5 * 60_000;
 
-// Exigem arquivos reais exportados do TOTVS como argumento; não rodam na CI.
+// Exigem arquivos reais exportados do MGI como argumento; não rodam na CI.
 const NEEDS_FIXTURES = new Map([
-  ['test-totvs.mjs', 'ZIP de referência do TOTVS'],
-  ['test-totvs-detailed.mjs', 'XLSX detalhado do TOTVS'],
-  ['test-totvs-import.mjs', 'dois ZIPs do TOTVS'],
-  ['test-totvs-scope.mjs', 'ZIP do TOTVS'],
+  ['test-mgi.mjs', 'ZIP de referência do MGI'],
+  ['test-mgi-detailed.mjs', 'XLSX detalhado do MGI'],
+  ['test-mgi-import.mjs', 'dois ZIPs do MGI'],
+  ['test-mgi-scope.mjs', 'ZIP do MGI'],
 ]);
 
 const filters = process.argv.slice(2);

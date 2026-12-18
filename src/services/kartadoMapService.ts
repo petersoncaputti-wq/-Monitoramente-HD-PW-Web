@@ -113,9 +113,10 @@ export function searchMapClasses(options: string[], search: string) {
 }
 export function mapStatus(status: string): 'completed' | 'progress' | 'pending' | 'other' {
   const key = status.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  if (['executado', 'concluido', 'encerrado', 'finalizado'].includes(key)) return 'completed';
-  if (['em execucao', 'em andamento'].includes(key)) return 'progress';
-  if (['aberto', 'identificado', 'pendente', 'programado'].includes(key)) return 'pending';
+  // Mesma regra do servidor (reportingStatusGroup): status reais do Databricks.
+  if (/^(executado|concluido|encerrado|finalizado|justificado)/.test(key)) return 'completed';
+  if (/^(em execucao|em andamento|em analise|execucao provisoria)/.test(key)) return 'progress';
+  if (/^(aberto|identificado|pendente|programado)/.test(key)) return 'pending';
   return 'other';
 }
 /** Células com peso para o calor: todos os apontamentos ou só as pendências. */

@@ -1,33 +1,33 @@
 import { PanelShell } from '@/components/PanelShell';
-import { getTotvsMonthlySeries, type TotvsMonthlySnapshot } from '@/utils/totvsKpis';
+import { getMgiMonthlySeries, type MgiMonthlySnapshot } from '@/utils/mgiKpis';
 
 const label = (period: string) =>
   new Date(`${period}-01T12:00:00`).toLocaleDateString('pt-BR', { month: 'short', year: 'numeric' });
 
-export function TotvsMonthlyEvolution({
+export function MgiMonthlyEvolution({
   snapshots,
   endPeriod,
   selectedPeriod,
   onSelectPeriod,
   disabled = false,
 }: {
-  snapshots: TotvsMonthlySnapshot[];
+  snapshots: MgiMonthlySnapshot[];
   endPeriod: string;
   selectedPeriod?: string;
   onSelectPeriod?: (period: string) => void;
   disabled?: boolean;
 }) {
-  const items = getTotvsMonthlySeries(snapshots, endPeriod);
+  const items = getMgiMonthlySeries(snapshots, endPeriod);
   const max = Math.max(...items.map((row) => row.opened ?? 0), 1);
   const available = items.filter((row) => row.opened !== undefined).length;
   return (
     <PanelShell
-      title="Evolução mensal dos chamados TOTVS"
-      description="Clique em um mês para consultar os indicadores abaixo. Cada coluna mostra o acumulado TOTVS identificado na última atualização daquele mês."
+      title="Evolução mensal do histórico ZIP"
+      description="Clique em um mês para consultar os indicadores abaixo. Cada coluna mostra o acumulado identificado na última atualização daquele mês."
     >
       <p className="mb-5 flex items-center gap-2 text-sm font-medium text-brand-700">
         <span aria-hidden="true" className="h-3 w-3 rounded-sm bg-brand-600" />
-        Aberturas identificadas como TOTVS
+        Aberturas do histórico ZIP
       </p>
       {items.length ? (
         <div className="min-w-0 overflow-x-auto p-2 pb-3">
@@ -39,7 +39,7 @@ export function TotvsMonthlyEvolution({
                 disabled={disabled || !row.hasImport || !onSelectPeriod}
                 onClick={() => onSelectPeriod?.(row.period)}
                 aria-pressed={row.period === selectedPeriod}
-                aria-label={`Consultar ${label(row.period)}: ${row.opened !== undefined ? row.opened + ' aberturas TOTVS identificadas' : row.hasImport ? 'quantidade não disponível' : 'sem importação'}`}
+                aria-label={`Consultar ${label(row.period)}: ${row.opened !== undefined ? row.opened + ' aberturas identificadas' : row.hasImport ? 'quantidade não disponível' : 'sem importação'}`}
                 className={`min-w-0 flex-1 rounded-xl px-2 pb-3 text-left transition focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 disabled:cursor-default ${row.period === selectedPeriod ? 'bg-brand-50 ring-2 ring-brand-600' : 'enabled:hover:bg-brand-50/60'}`}
               >
                 <div className="flex h-60 items-end justify-center pt-8">
@@ -71,8 +71,7 @@ export function TotvsMonthlyEvolution({
       )}
       {available === 1 && (
         <p className="mt-4 text-sm leading-6 text-surface-700">
-          Há somente um mês com dados TOTVS identificados. A comparação aparecerá conforme outros meses forem
-          importados.
+          Há somente um mês com dados identificados. A comparação aparecerá conforme outros meses forem importados.
         </p>
       )}
       <p className="mt-4 text-sm leading-6 text-surface-700">
@@ -90,7 +89,7 @@ export function TotvsMonthlyEvolution({
                     Mês
                   </th>
                   <th scope="col" className="p-3">
-                    Aberturas TOTVS identificadas
+                    Aberturas identificadas
                   </th>
                 </tr>
               </thead>

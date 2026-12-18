@@ -4,12 +4,12 @@ import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { parseTotvsZip, selectTotvsPayload } from '../server/services/totvs-import.service.mjs';
-import { consolidateTotvsImports } from '../server/services/totvs-data.service.mjs';
-import { parseTotvsXlsx } from '../server/services/totvs-xlsx.service.mjs';
+import { parseMgiZip, selectMgiPayload } from '../server/services/mgi-import.service.mjs';
+import { consolidateMgiImports } from '../server/services/mgi-data.service.mjs';
+import { parseMgiXlsx } from '../server/services/mgi-xlsx.service.mjs';
 
-const [zipPath, period, dataDirectory = 'tmp/totvs-preview'] = process.argv.slice(2);
-if (!zipPath || !period) throw new Error('Uso: node scripts/preview-totvs.mjs <ZIP> <YYYY-MM> [pasta de dados]');
+const [zipPath, period, dataDirectory = 'tmp/mgi-preview'] = process.argv.slice(2);
+if (!zipPath || !period) throw new Error('Uso: node scripts/preview-mgi.mjs <ZIP> <YYYY-MM> [pasta de dados]');
 const directory = resolve(dataDirectory);
 await mkdir(directory, { recursive: true });
 const filePath = resolve(directory, 'imports.json');
@@ -20,14 +20,14 @@ try {
   if (error.code !== 'ENOENT') throw error;
   const buffer = await readFile(resolve(zipPath));
   const payload = zipPath.toLowerCase().endsWith('.xlsx')
-    ? parseTotvsXlsx(buffer)
-    : selectTotvsPayload(parseTotvsZip(buffer, period, { totvsOnly: true }));
+    ? parseMgiXlsx(buffer)
+    : selectMgiPayload(parseMgiZip(buffer, period, { mgiOnly: true }));
   imports = [{ id: '1', payload, imported_at: new Date().toISOString() }];
   await writeFile(filePath, JSON.stringify(imports));
 }
-process.env.VITE_TOTVS_LOCAL_PREVIEW = 'true';
+process.env.VITE_MGI_LOCAL_PREVIEW = 'true';
 const app = express();
-app.get('/api/totvs', (_request, response) =>
+app.get('/api/mgi', (_request, response) =>
   response.json(
     [...imports]
       .sort(
@@ -44,24 +44,24 @@ app.get('/api/totvs', (_request, response) =>
       })),
   ),
 );
-app.get('/api/totvs/consolidated', (_request, response) =>
+app.get('/api/mgi/consolidated', (_request, response) =>
   response.json(
-    consolidateTotvsImports(
+    consolidateMgiImports(
       [...imports].sort((a, b) => b.imported_at.localeCompare(a.imported_at) || Number(b.id) - Number(a.id)),
     ) ?? { id: 'consolidated', payload: null },
   ),
 );
-app.get('/api/totvs/:id', (request, response) => {
+app.get('/api/mgi/:id', (request, response) => {
   const row = imports.find((row) => row.id === request.params.id);
   if (!row) return response.status(404).json({ error: 'Importação não encontrada.' });
   response.json(row);
 });
 let queue = Promise.resolve();
-app.delete('/api/totvs', express.json({ limit: '1kb' }), async (request, response, next) => {
+app.delete('/api/mgi', express.json({ limit: '1kb' }), async (request, response, next) => {
   if (request.headers.origin && request.headers.origin !== 'http://127.0.0.1:5175')
     return response.status(403).json({ error: 'Origem não permitida.' });
-  if (request.body?.confirmation !== 'LIMPAR TOTVS')
-    return response.status(400).json({ error: 'Digite LIMPAR TOTVS para confirmar.' });
+  if (request.body?.confirmation !== 'LIMPAR MGI')
+    return response.status(400).json({ error: 'Digite LIMPAR MGI para confirmar.' });
   const operation = queue.then(async () => {
     const deleted = imports.length;
     await writeFile(`${filePath}.tmp`, '[]');
@@ -77,7 +77,7 @@ app.delete('/api/totvs', express.json({ limit: '1kb' }), async (request, respons
   }
 });
 app.post(
-  '/api/totvs',
+  '/api/mgi',
   express.raw({
     type: ['application/zip', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
     limit: '10mb',
@@ -90,8 +90,8 @@ app.post(
     try {
       if (!Buffer.isBuffer(request.body)) throw new Error('Envie um XLSX ou ZIP.');
       payload = request.is('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        ? parseTotvsXlsx(request.body, String(request.query.scope || 'all'))
-        : selectTotvsPayload(parseTotvsZip(request.body, String(request.query.period || ''), { totvsOnly: true }));
+        ? parseMgiXlsx(request.body, String(request.query.scope || 'all'))
+        : selectMgiPayload(parseMgiZip(request.body, String(request.query.period || ''), { mgiOnly: true }));
     } catch (error) {
       return response.status(400).json({ error: error.message });
     }
@@ -127,7 +127,7 @@ app.use('/api', (_request, response) =>
 const vite = await createServer({
   configFile: false,
   envFile: false,
-  define: { 'import.meta.env.VITE_TOTVS_LOCAL_PREVIEW': JSON.stringify('true') },
+  define: { 'import.meta.env.VITE_MGI_LOCAL_PREVIEW': JSON.stringify('true') },
   plugins: [react()],
   resolve: { alias: { '@': resolve('src') } },
   server: { middlewareMode: true, hmr: false },
@@ -135,7 +135,7 @@ const vite = await createServer({
 });
 app.use(vite.middlewares);
 app.use((error, _request, response, _next) => response.status(500).json({ error: error.message }));
-const server = app.listen(5175, '127.0.0.1', () => console.log('Prévia TOTVs: http://127.0.0.1:5175/totvs/chamados'));
+const server = app.listen(5175, '127.0.0.1', () => console.log('Prévia MGI: http://127.0.0.1:5175/mgi/chamados'));
 async function stop() {
   server.close();
   await vite.close();

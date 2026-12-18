@@ -7,13 +7,15 @@ export { SYSTEMS, userSystems };
 // Rota da API → sistema. A primeira que casar vale (as mais específicas vêm antes).
 // Rotas fora da lista (login, administração, leituras por token) não dependem de sistema.
 export const SYSTEM_ROUTES = [
-  ['/api/data/totvs-imports', 'totvs'],
+  ['/api/data/totvs-imports', 'mgi'],
+  ['/api/data/mgi-imports', 'mgi'],
   ['/api/data', 'projectwise'],
   ['/api/tickets', 'projectwise'],
   ['/api/storage-import', 'projectwise'],
   ['/api/pw-users-import', 'projectwise'],
   ['/api/e365-import', 'projectwise'],
-  ['/api/totvs', 'totvs'],
+  ['/api/totvs', 'mgi'],
+  ['/api/mgi', 'mgi'],
   ['/api/kartado-eco', 'kartado'],
   ['/api/kartado-tickets', 'kartado'],
   ['/api/v1/kartado', 'kartado'],

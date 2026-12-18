@@ -1,10 +1,10 @@
 export type AppRole = 'admin' | 'user';
 
 /** Sistemas (painéis) que podem ser liberados por usuário. */
-export type SystemKey = 'totvs' | 'projectwise' | 'kartado' | 'propeller';
+export type SystemKey = 'mgi' | 'projectwise' | 'kartado' | 'propeller';
 
 export const SYSTEM_OPTIONS: { key: SystemKey; label: string }[] = [
-  { key: 'totvs', label: 'MGI' },
+  { key: 'mgi', label: 'MGI' },
   { key: 'projectwise', label: 'ProjectWise' },
   { key: 'kartado', label: 'Kartado' },
   { key: 'propeller', label: 'Propeller' },

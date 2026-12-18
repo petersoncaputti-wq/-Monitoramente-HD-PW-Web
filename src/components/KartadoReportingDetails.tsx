@@ -17,6 +17,9 @@ interface Detail {
   numero: string | null;
   unidade: string | null;
   equipe: string | null;
+  subempreiteira?: string | null;
+  menu?: string | null;
+  criadoPor?: string | null;
   classe: string | null;
   status: string | null;
   natureza: string | null;
@@ -30,6 +33,22 @@ interface Detail {
   campos: Field[];
   avisos: string[];
   totalArquivos: number;
+  programacao?: {
+    uuid: string;
+    numero: string | null;
+    titulo: string | null;
+    inicio: string | null;
+    fim: string | null;
+    progresso: number | null;
+  } | null;
+  historicoAprovacao?: Array<{ de: string | null; para: string | null; data: string | null }>;
+  rdos?: Array<{
+    uuid: string;
+    numero: string | null;
+    data: string | null;
+    equipe: string | null;
+    aprovacao: string | null;
+  }>;
   inventario:
     (Location & { uuid: string; numero: string | null; classe: string | null; encontradoEm: string | null }) | null;
 }
@@ -207,6 +226,7 @@ export function KartadoReportingDetails({
               fields={[
                 ['Unidade', data.unidade],
                 ['Equipe', data.equipe],
+                ['Subempreiteira', data.subempreiteira],
                 ['Número', data.numero],
                 ['Encontrado em', date(data.encontradoEm)],
                 ['Prazo', date(data.prazo)],
@@ -216,10 +236,58 @@ export function KartadoReportingDetails({
                 ['Status', data.status],
                 ['Aprovação', data.aprovacao],
                 ['Criado em', date(data.criadoEm)],
+                ['Criado por', data.criadoPor],
                 ['Atualizado em', date(data.atualizadoEm)],
               ]}
             />
           </Section>
+          {data.programacao && (
+            <Section title="Programação">
+              <Fields
+                fields={[
+                  ['Número', data.programacao.numero],
+                  ['Título', data.programacao.titulo],
+                  ['Início', date(data.programacao.inicio)],
+                  ['Fim', date(data.programacao.fim)],
+                  ['Progresso', data.programacao.progresso == null ? null : `${data.programacao.progresso}%`],
+                ]}
+              />
+            </Section>
+          )}
+          {data.historicoAprovacao && (
+            <Section title="Histórico de aprovação">
+              {data.historicoAprovacao.length ? (
+                <ol className="space-y-2 text-sm">
+                  {data.historicoAprovacao.map((step, index) => (
+                    <li key={`${step.data}-${index}`} className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="tabular-nums text-surface-600">{date(step.data)}</span>
+                      <span className="font-medium text-surface-900">
+                        {step.de || '—'} → {step.para || '—'}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="text-sm text-surface-600">
+                  Nenhuma mudança de etapa registrada. Etapa atual: {data.aprovacao || 'não informada'}.
+                </p>
+              )}
+            </Section>
+          )}
+          {data.rdos && data.rdos.length > 0 && (
+            <Section title="RDOs vinculados">
+              <ul className="space-y-2 text-sm">
+                {data.rdos.map((rdo) => (
+                  <li key={rdo.uuid} className="flex flex-wrap gap-x-3 gap-y-1">
+                    <span className="font-medium text-surface-900">{rdo.numero || 'RDO'}</span>
+                    <span className="text-surface-600">{date(rdo.data)}</span>
+                    <span className="text-surface-600">{rdo.equipe || 'Equipe não informada'}</span>
+                    <span className="text-surface-600">{rdo.aprovacao || ''}</span>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
           <Section title="Ativo vinculado">
             {data.inventario ? (
               <Fields

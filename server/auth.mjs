@@ -5,7 +5,7 @@ import { query } from './db.mjs';
 const COOKIE_NAME = 'monitoramento_session';
 
 // Sistemas (painéis) que podem ser liberados por usuário. A checagem por rota fica em system-access.mjs.
-export const SYSTEMS = ['totvs', 'projectwise', 'kartado', 'propeller'];
+export const SYSTEMS = ['mgi', 'projectwise', 'kartado', 'propeller'];
 const SESSION_TTL_DAYS = Number(process.env.SESSION_TTL_DAYS || 1);
 
 function hashToken(token) {
@@ -204,11 +204,11 @@ export function userSystems(user) {
   if (user.role === 'admin') return [...SYSTEMS];
   const allowed = user.allowed_systems;
   if (allowed == null) return [...SYSTEMS];
-  return SYSTEMS.filter((system) => Array.isArray(allowed) && allowed.includes(system));
+  return parseSystems(allowed) ?? [];
 }
 
 /** Lista recebida do formulário → sistemas válidos, sem repetição; null se não for lista. */
 export function parseSystems(value) {
   if (!Array.isArray(value)) return null;
-  return SYSTEMS.filter((system) => value.includes(system));
+  return SYSTEMS.filter((system) => value.includes(system) || (system === 'mgi' && value.includes('totvs')));
 }

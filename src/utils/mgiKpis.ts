@@ -1,16 +1,16 @@
-export interface TotvsCategory {
+export interface MgiCategory {
   label: string;
   count: number;
 }
 
-export interface TotvsMonthlySnapshot {
+export interface MgiMonthlySnapshot {
   report_period: string;
   imported_at: string;
-  categories?: TotvsCategory[];
+  categories?: MgiCategory[];
 }
 
-export function getTotvsMonthlySeries(rows: TotvsMonthlySnapshot[], endPeriod: string) {
-  const byMonth = new Map<string, TotvsMonthlySnapshot>();
+export function getMgiMonthlySeries(rows: MgiMonthlySnapshot[], endPeriod: string) {
+  const byMonth = new Map<string, MgiMonthlySnapshot>();
   for (const row of [...rows].sort((a, b) => b.imported_at.localeCompare(a.imported_at))) {
     if (row.report_period <= endPeriod && !byMonth.has(row.report_period)) byMonth.set(row.report_period, row);
   }
@@ -27,7 +27,7 @@ export function getTotvsMonthlySeries(rows: TotvsMonthlySnapshot[], endPeriod: s
     result.push({
       period,
       hasImport: Boolean(row),
-      opened: row ? getTotvsCategories(row.categories ?? []).identifiedOpened : undefined,
+      opened: row ? getMgiCategories(row.categories ?? []).identifiedOpened : undefined,
     });
   }
   return result;
@@ -35,7 +35,7 @@ export function getTotvsMonthlySeries(rows: TotvsMonthlySnapshot[], endPeriod: s
 
 // Only the category export identifies the system. Never filter aggregate
 // company, SLA or backlog reports by a category's proportion of the total.
-export function getTotvsCategories(categories: TotvsCategory[] = []) {
+export function getMgiCategories(categories: MgiCategory[] = []) {
   const items = categories
     .filter((row) => /(^|[^a-z0-9])totvs(?=$|[^a-z0-9])/i.test(row.label))
     .map((row) => ({ ...row }))

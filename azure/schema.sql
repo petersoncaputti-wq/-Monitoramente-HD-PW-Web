@@ -23,7 +23,7 @@ alter table app_users add column if not exists must_change_password boolean not 
 -- Painéis (sistemas) liberados ao usuário padrão; administradores veem todos.
 -- Quem já existia quando a coluna foi criada recebe todos; novos cadastros escolhem no formulário.
 alter table app_users add column if not exists allowed_systems text[] not null
-  default array['totvs', 'projectwise', 'kartado', 'propeller']::text[];
+  default array['mgi', 'projectwise', 'kartado', 'propeller']::text[];
 alter table app_users alter column allowed_systems set default '{}'::text[];
 
 create table if not exists app_sessions (

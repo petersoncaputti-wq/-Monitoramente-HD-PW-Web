@@ -14,6 +14,12 @@ const OPEN_STATUSES = [
   'novo',
   'new',
   'aguardando',
+  // Status reais do Databricks (name_service_order)
+  'identificado',
+  'programado',
+  'em execução',
+  'em análise',
+  'execução provisória',
 ];
 
 // Agrupa items por campo — ordem decrescente de contagem. Compartilhado entre
@@ -62,7 +68,9 @@ function businessDaysBetween(start, end) {
 // Painel de Saúde. Denominador em dias úteis (não corridos): a operação real
 // é 5 dias/semana, então usar dias corridos limitava o teto a ~67-73%, fazendo
 // toda concessão parecer "crítica" mesmo operando normalmente.
-function calcularPilaresRecencia(mesItems, reportItems, total) {
+// mesDays/days15: dias (YYYY-MM-DD, Brasília) já calculados pela fonte
+// (Databricks); sem eles, os dias saem dos itens da amostra (API).
+function calcularPilaresRecencia(mesItems, reportItems, total, mesDays = null, days15 = null) {
   if (total === 0) {
     return { dimDiasUso: 0, pct15Dias: 0, diasUsados: 0, diasUteisDecorridos: 0, dias15Usados: 0, diasUteisJanela: 0 };
   }
@@ -74,7 +82,9 @@ function calcularPilaresRecencia(mesItems, reportItems, total) {
 
   const baseItems = mesItems.length > 0 ? mesItems : reportItems;
   const diasSet = new Set(
-    baseItems.map((i) => (i.foundAt || i.createdAt || '').split('T')[0]).filter((d) => d.startsWith(mesAtual)),
+    (mesDays || baseItems.map((i) => (i.foundAt || i.createdAt || '').split('T')[0])).filter((d) =>
+      d.startsWith(mesAtual),
+    ),
   );
   const diasUsados = diasSet.size;
   // Usa mínimo de 5 dias úteis como denominador para evitar distorção no início do mês
@@ -88,7 +98,9 @@ function calcularPilaresRecencia(mesItems, reportItems, total) {
   const diasUteisJanela = businessDaysBetween(quinzeDiasAtrasDate, now);
 
   const dias15Set = new Set(
-    reportItems.map((i) => (i.foundAt || i.createdAt || '').split('T')[0]).filter((d) => d >= quinzeDiasAtras),
+    (days15 || reportItems.map((i) => (i.foundAt || i.createdAt || '').split('T')[0])).filter(
+      (d) => d >= quinzeDiasAtras,
+    ),
   );
   const dias15Usados = dias15Set.size;
   const pct15Dias = diasUteisJanela > 0 ? Math.min(100, Math.round((dias15Usados / diasUteisJanela) * 100)) : 0;
@@ -118,6 +130,23 @@ function normalizeUser(raw) {
   const exp = a.expirationDate || a.expiration_date || null;
 
   const risks = [];
+  // Databricks: usuário derivado da atividade (sem cadastro) — não há e-mail nem validade para avaliar.
+  if (a.activityOnly) {
+    return {
+      id: a.id,
+      uuid: a.id,
+      username: null,
+      fullName: a.fullName || '—',
+      email: null,
+      active: true,
+      activityOnly: true,
+      registros: a.registros ?? null,
+      ultimaAtividade: a.ultimaAtividade ?? null,
+      equipes: Array.isArray(a.equipes) ? a.equipes : [],
+      risks,
+      riskLevel: 'ok',
+    };
+  }
   if (!a.email) risks.push({ level: 'warning', msg: 'Sem e-mail cadastrado' });
   if (exp && exp < today) risks.push({ level: 'danger', msg: `Expirado em ${exp}` });
   if (exp && exp >= today && exp <= in30s) risks.push({ level: 'info', msg: `Expira em ${exp}` });
@@ -186,6 +215,10 @@ function normalizeReporting(raw) {
     aprovacao: a.aprovacao || a.approval || a.approval_status || null,
     empresa: a.empresa || a.company_name || relId('company') || null,
     equipe: a.equipe || a.team || relId('firm') || null,
+    // Databricks
+    subempreiteira: a.subempreiteira || null,
+    programacao: a.programacao || null,
+    lote: a.lote || null,
     companyId: relId('company') || a.company || null,
     prazo: a.prazo || a.dueAt || a.due_at || a.deadline || a.due_date || null,
     executedAt: a.executedAt || a.executed_at || null,
@@ -246,7 +279,7 @@ export function buildUserMetrics(rawUsers, totalCount) {
   const terceiros = users.filter((u) => !u.isInternal);
 
   const expirados = users.filter((u) => u.expirationDate && u.expirationDate < today);
-  const semEmail = users.filter((u) => !u.email);
+  const semEmail = users.filter((u) => !u.email && !u.activityOnly);
   const expirando = users.filter((u) => u.expirationDate && u.expirationDate >= today && u.expirationDate <= in30s);
   const userDetails = (list) => ({
     label: 'Usuários afetados:',
@@ -467,6 +500,27 @@ export function buildConcessaoDashboard(
     reportingsData.error || null,
     reportingsData.isFirstPage || false,
   );
+  // Databricks: status de TODAS as monitorações, não só da amostra de 100.
+  const statusCounts = reportingsData.statusCounts;
+  if (Array.isArray(statusCounts) && statusCounts.length) {
+    reportings.byStatus = statusCounts.map(({ name, count }) => ({ name, count }));
+    const open = statusCounts.filter((s) => s.group === 'pending' || s.group === 'progress');
+    const openTotal = open.reduce((sum, s) => sum + s.count, 0);
+    let alert = reportings.alerts.find((a) => a.id === 'open');
+    if (!alert && openTotal > 0) {
+      // A amostra recente pode não ter nenhum em aberto, mas a base tem.
+      alert = { id: 'open', action: 'Priorizar resolução dos apontamentos mais antigos.', details: null };
+      reportings.alerts.unshift(alert);
+    }
+    if (alert && openTotal > 0) {
+      alert.count = openTotal;
+      alert.severity = openTotal > 100 ? 'warning' : 'info';
+      alert.title = `${openTotal.toLocaleString('pt-BR')} apontamento(s) em aberto`;
+      alert.desc = `Monitorações ainda não concluídas: ${open
+        .map((s) => `${s.name} (${s.count.toLocaleString('pt-BR')})`)
+        .join(', ')}.`;
+    }
+  }
   const allAlerts = [...users.alertas, ...reportings.alerts];
   const ultimoApontamento = diasDesdeUltimoReporting(reportings.recent);
   const apontamentosTotal = reportingsData.totalCount || reportingsData.page1Count || reportings.counts.returned;
@@ -483,15 +537,17 @@ export function buildConcessaoDashboard(
   // reportingUuids: UUIDs distintos dos apontamentos que têm pelo menos uma foto
   const photos15d = photos15dData?.photos || [];
   const reportingUuids15d = photos15dData?.reportingUuids || [];
+  // Databricks informa a contagem exata de apontamentos com foto; a API só a lista amostrada.
+  const comFoto15d = photos15dData?.reportingCount ?? reportingUuids15d.length;
   const totalPhotos15d = photos15dData?.totalPhotos ?? null;
   const fotoApiError = photos15dData?.error ?? null;
 
   // pctFotosHistorico: apontamentos distintos com foto / total de apontamentos
   const totalReportings = usageTotal;
   const pctFotosHistorico =
-    reportingUuids15d.length > 0 && totalReportings > 0
-      ? Math.round((reportingUuids15d.length / totalReportings) * 100)
-      : reportingUuids15d.length === 0 && fotoApiError === null && totalPhotos15d !== null
+    comFoto15d > 0 && totalReportings > 0
+      ? Math.round((comFoto15d / totalReportings) * 100)
+      : comFoto15d === 0 && fotoApiError === null && totalPhotos15d !== null
         ? 0 // confirmado: sem fotos nos últimos 15 dias
         : null; // sem dados (API falhou ou não respondeu)
 
@@ -500,7 +556,13 @@ export function buildConcessaoDashboard(
 
   // Score de saúde — mesma fórmula do Painel de Saúde (frontend), agora
   // centralizada aqui para que Copilot Studio e PDF nunca divirjam.
-  const pilaresRecencia = calcularPilaresRecencia(mesItems, usageItems, usageTotal);
+  const pilaresRecencia = calcularPilaresRecencia(
+    mesItems,
+    usageItems,
+    usageTotal,
+    monthUsageData?.activeDays || null,
+    usageData.activeDays || null,
+  );
   const dimProgramacoes = jobData?.dimProgramacoes ?? null;
   const hasProgramac = dimProgramacoes !== null && (jobData?.totalThisMonth ?? 0) > 0;
   const saudeScore = calcularSaudeScore(
@@ -535,7 +597,7 @@ export function buildConcessaoDashboard(
           // byType: amostra não enviesada (sem has_image), diferente de `items`
           // acima — mesma ressalva de dash.reportings.byType: é amostra, não
           // contagem exata (use classeTotalInventario para contagem exata por Classe).
-          byType: groupByField(inventoryData.typeSample || [], 'occurrenceType'),
+          byType: inventoryData.byType || groupByField(inventoryData.typeSample || [], 'occurrenceType'),
           error: inventoryData.error ?? null,
         }
       : null,
@@ -568,8 +630,8 @@ export function buildConcessaoDashboard(
       // Fotos — fonte primária: /Photo/ endpoint (distintos c/ foto / total apontamentos)
       // Fallback: pctFotosNaAmostra — % nos 100 mais recentes
       pctFotosHistorico,
-      apontamentosFotoComFoto: reportingUuids15d.length,
-      apontamentosFotoRetornados: reportingUuids15d.length,
+      apontamentosFotoComFoto: comFoto15d,
+      apontamentosFotoRetornados: comFoto15d,
       apontamentosFotoTotalApi: totalPhotos15d,
       fotoRawImageFields: [], // não mais usado — fotos vêm do /Photo/
       pctFotosNaAmostra: reportings.pctComFotoNaAmostra ?? null,
@@ -604,6 +666,8 @@ export function buildConcessaoDashboard(
       dias15Score: pilaresRecencia.pct15Dias,
       dias15Usados: pilaresRecencia.dias15Usados,
       diasUteisJanela: pilaresRecencia.diasUteisJanela,
+      // Databricks: última atualização carregada pela Kartado (carga a cada 3 h).
+      dadosAte: reportingsData.dataAte ?? null,
     },
   };
 }

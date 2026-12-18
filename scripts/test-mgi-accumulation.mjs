@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import express from 'express';
 import XLSX from 'xlsx';
 import { zipSync, strToU8 } from 'fflate';
-import { createTotvsRouter } from '../server/routes/totvs.mjs';
+import { createMgiRouter } from '../server/routes/mgi.mjs';
 
 // Pass an isolated installation of PGlite to test real PostgreSQL semantics
 // without requiring credentials or touching the application database.
@@ -13,7 +13,7 @@ const { PGlite } = await import(
   process.argv[2] ? pathToFileURL(resolve(process.argv[2])).href : '@electric-sql/pglite'
 );
 const db = new PGlite();
-const schema = await readFile(new URL('../azure/totvs-schema.sql', import.meta.url), 'utf8');
+const schema = await readFile(new URL('../azure/mgi-schema.sql', import.meta.url), 'utf8');
 await db.exec('CREATE TABLE app_users (id uuid PRIMARY KEY)');
 // Reproduce the old schema and a previously saved detailed import.
 await db.exec(schema);
@@ -39,8 +39,8 @@ assert.equal((await db.query('SELECT count(*)::int AS count FROM totvs_imports')
 
 const app = express();
 app.use(
-  '/api/totvs',
-  createTotvsRouter({
+  '/api/mgi',
+  createMgiRouter({
     execute: (sql, values) => db.query(sql, values),
     authenticate: (req, res, next) => {
       if (!req.headers['x-test-role']) return res.sendStatus(401);
@@ -52,7 +52,7 @@ app.use(
 app.use((error, _req, res, _next) => res.status(500).json({ error: error.message }));
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
-const url = `http://127.0.0.1:${server.address().port}/api/totvs`;
+const url = `http://127.0.0.1:${server.address().port}/api/mgi`;
 const headers = {
   'x-test-role': 'admin',
   'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -151,7 +151,7 @@ try {
   const cleared = await fetch(url, {
     method: 'DELETE',
     headers: { ...headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ confirmation: 'LIMPAR TOTVS' }),
+    body: JSON.stringify({ confirmation: 'LIMPAR MGI' }),
   });
   assert.equal(cleared.status, 200);
   assert.equal(await accumulated(), null);

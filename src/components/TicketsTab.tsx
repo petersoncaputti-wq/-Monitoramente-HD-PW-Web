@@ -10,7 +10,7 @@ import { getDatePeriodPreset, getDefaultDatePeriod, type DatePeriodPreset } from
 
 interface TicketsTabProps {
   rows: TicketRow[];
-  detailedTotvs?: boolean;
+  detailedMgi?: boolean;
 }
 
 function RankingList({
@@ -190,7 +190,7 @@ function AverageResolutionCard({ value, elapsed = false }: { value: string; elap
   );
 }
 
-export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
+export function TicketsTab({ rows, detailedMgi = false }: TicketsTabProps) {
   const dateRange = useMemo(() => getTicketDateRange(rows), [rows]);
   const [periodStartDate, setPeriodStartDate] = useState('');
   const [periodEndDate, setPeriodEndDate] = useState('');
@@ -213,12 +213,12 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
     return { requesters: values('Solicitante') };
   }, [rows]);
   const filteredRows = useMemo(
-    () => (detailedTotvs ? filterMgiTickets(rows, mgiFilters, periodStartDate, periodEndDate) : rows),
-    [rows, mgiFilters, detailedTotvs, periodStartDate, periodEndDate],
+    () => (detailedMgi ? filterMgiTickets(rows, mgiFilters, periodStartDate, periodEndDate) : rows),
+    [rows, mgiFilters, detailedMgi, periodStartDate, periodEndDate],
   );
   const detailedRows = useMemo(
     () =>
-      detailedTotvs
+      detailedMgi
         ? filteredRows
             .filter((row) => {
               const opened = row.Abertoem.slice(0, 10);
@@ -241,7 +241,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
             })
             .sort((a, b) => b.Abertoem.localeCompare(a.Abertoem))
         : [],
-    [detailedTotvs, periodStartDate, periodEndDate, search, situationFilter, requesterFilter, filteredRows],
+    [detailedMgi, periodStartDate, periodEndDate, search, situationFilter, requesterFilter, filteredRows],
   );
   useEffect(() => setPage(1), [detailedRows]);
   const pages = Math.max(1, Math.ceil(detailedRows.length / 50));
@@ -256,11 +256,11 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
   const summary = useMemo(
     () =>
       getTicketsSummary(filteredRows, {
-        endDate: detailedTotvs ? '' : periodEndDate,
-        startDate: detailedTotvs ? '' : periodStartDate,
-        elapsed: detailedTotvs,
+        endDate: detailedMgi ? '' : periodEndDate,
+        startDate: detailedMgi ? '' : periodStartDate,
+        elapsed: detailedMgi,
       }),
-    [periodEndDate, periodStartDate, filteredRows, detailedTotvs],
+    [periodEndDate, periodStartDate, filteredRows, detailedMgi],
   );
   const defaultTicketPeriod = useMemo(() => getDefaultDatePeriod(dateRange?.maxDate), [dateRange?.maxDate]);
   const isUsingLatestTicketMonth =
@@ -321,14 +321,14 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
       <PanelShell
         title="Chamados"
         description={
-          detailedTotvs
+          detailedMgi
             ? 'Indicadores do recorte importado. Pendentes representam o status na exportação, entre os chamados criados no período.'
             : 'Indicadores de atendimento, SLA, categorias e distribuição por organização.'
         }
       >
         <div className="grid gap-3 sm:grid-cols-[minmax(0,180px)_minmax(0,180px)] sm:items-end">
           <label className="flex flex-col gap-2 text-sm font-medium text-surface-700">
-            {detailedTotvs ? 'Cria\u00e7\u00e3o de' : 'Data inicial'}
+            {detailedMgi ? 'Cria\u00e7\u00e3o de' : 'Data inicial'}
             <input
               type="date"
               value={periodStartDate}
@@ -340,7 +340,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
           </label>
 
           <label className="flex flex-col gap-2 text-sm font-medium text-surface-700">
-            {detailedTotvs ? 'Cria\u00e7\u00e3o at\u00e9' : 'Data final'}
+            {detailedMgi ? 'Cria\u00e7\u00e3o at\u00e9' : 'Data final'}
             <input
               type="date"
               value={periodEndDate}
@@ -376,7 +376,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
           </p>
         ) : null}
 
-        {detailedTotvs && (
+        {detailedMgi && (
           <MgiTicketFilters
             rows={rows}
             filters={mgiFilters}
@@ -401,7 +401,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
             title="Chamados encerrados"
             value={String(summary.closedInPeriod)}
             helperText={
-              detailedTotvs
+              detailedMgi
                 ? 'Fechados ou resolvidos entre os chamados filtrados'
                 : 'Fechados ou resolvidos dentro do período'
             }
@@ -411,13 +411,13 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
             title="Chamados não finalizados"
             value={String(summary.pendingTickets)}
             helperText={
-              detailedTotvs
+              detailedMgi
                 ? 'Criados no período e não finalizados na última importação.'
                 : 'Status ainda não finalizados'
             }
             tone="attention"
           />
-          {detailedTotvs ? (
+          {detailedMgi ? (
             <TicketKpiCard
               title="Mediana de solução"
               value={summary.medianResolutionTime}
@@ -434,7 +434,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
               tone={slaTone}
             />
           )}
-          <AverageResolutionCard value={summary.averageResolutionTime} elapsed={detailedTotvs} />
+          <AverageResolutionCard value={summary.averageResolutionTime} elapsed={detailedMgi} />
         </div>
       </PanelShell>
 
@@ -443,7 +443,7 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
           <PanelShell
             title="Evolução dos chamados"
             description={
-              detailedTotvs
+              detailedMgi
                 ? 'Aberturas e resoluções dos chamados filtrados por mês (até os últimos 12 meses).'
                 : 'Aberturas e encerramentos por mês no período selecionado (até os últimos 12 meses).'
             }
@@ -479,9 +479,9 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
         </PanelShell>
 
         <PanelShell
-          title={detailedTotvs ? 'Organizações solicitantes' : 'Motivos'}
+          title={detailedMgi ? 'Organizações solicitantes' : 'Motivos'}
           description={
-            detailedTotvs
+            detailedMgi
               ? 'Organizações dos chamados abertos no período.'
               : 'Maiores motivos entre os chamados abertos no período.'
           }
@@ -489,13 +489,13 @@ export function TicketsTab({ rows, detailedTotvs = false }: TicketsTabProps) {
         >
           <RankingList
             emptyText="Nenhum motivo informado no período."
-            items={detailedTotvs ? summary.topRequesterOrganizations : summary.topCategories}
+            items={detailedMgi ? summary.topRequesterOrganizations : summary.topCategories}
             limit={6}
           />
         </PanelShell>
       </div>
 
-      {detailedTotvs && (
+      {detailedMgi && (
         <PanelShell
           title="Lista de chamados"
           description="Chamados criados no período selecionado. Os filtros abaixo afetam somente esta lista."

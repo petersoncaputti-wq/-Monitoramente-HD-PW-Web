@@ -1,8 +1,8 @@
 # Remo??o da prioridade do ProjectWise
 
 O formul?rio, as APIs e os importadores de tickets n?o gravam mais prioridade.
-A coluna compartilhada `Prioridade` do tipo de importa??o permanece para o TOTVS.
-Kartado e TOTVS n?o s?o alterados.
+A coluna compartilhada `Prioridade` do tipo de importa??o permanece para o MGI.
+Kartado e MGI n?o s?o alterados.
 
 ## Banco existente
 

@@ -164,6 +164,9 @@ export function createSamlClient(config, cacheProvider) {
     ...config,
     audience: config.issuer,
     cacheProvider,
+    // Solicita ao Entra nova autenticação a cada login, mesmo se o navegador
+    // ainda tiver uma sessão Microsoft ativa.
+    forceAuthn: true,
     validateInResponseTo: 'always',
     requestIdExpirationPeriodMs: 10 * 60_000,
     wantAssertionsSigned: true,

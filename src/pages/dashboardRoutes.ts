@@ -10,12 +10,12 @@ export type DashboardTab =
   | 'kartadoHealth'
   | 'kartadoEco'
   | 'kartadoTickets'
-  | 'totvs'
+  | 'mgi'
   | 'propeller'
   | 'settings';
 
 export const DASHBOARD_ROUTES: Record<DashboardTab, string> = {
-  totvs: '/totvs/chamados',
+  mgi: '/mgi/chamados',
   propeller: '/propeller/levantamentos',
   storage: '/projectwise/armazenamento',
   projectWiseUsers: '/projectwise/usuarios-pw',
@@ -28,7 +28,7 @@ export const DASHBOARD_ROUTES: Record<DashboardTab, string> = {
 };
 
 export const DASHBOARD_TAB_LABELS: Record<DashboardTab, string> = {
-  totvs: 'Chamados',
+  mgi: 'Chamados',
   propeller: 'Levantamentos',
   storage: 'Armazenamento',
   projectWiseUsers: 'Usuários PW',
@@ -42,7 +42,7 @@ export const DASHBOARD_TAB_LABELS: Record<DashboardTab, string> = {
 
 // Sistema de cada aba (a de configurações não pertence a nenhum).
 export const DASHBOARD_TAB_SYSTEM: Record<DashboardTab, SystemKey | null> = {
-  totvs: 'totvs',
+  mgi: 'mgi',
   propeller: 'propeller',
   storage: 'projectwise',
   projectWiseUsers: 'projectwise',
@@ -55,6 +55,8 @@ export const DASHBOARD_TAB_SYSTEM: Record<DashboardTab, SystemKey | null> = {
 };
 
 export const LEGACY_DASHBOARD_ROUTES: Record<string, string> = {
+  '/totvs': DASHBOARD_ROUTES.mgi,
+  '/totvs/chamados': DASHBOARD_ROUTES.mgi,
   '/armazenamento': DASHBOARD_ROUTES.storage,
   '/usuarios-pw': DASHBOARD_ROUTES.projectWiseUsers,
   '/chamados': DASHBOARD_ROUTES.tickets,

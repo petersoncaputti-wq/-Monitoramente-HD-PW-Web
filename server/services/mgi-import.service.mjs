@@ -6,7 +6,7 @@ export const normalizeName = (value) =>
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
 
-export function selectTotvsPayload(parsed) {
+export function selectMgiPayload(parsed) {
   return {
     reportPeriod: parsed.reportPeriod,
     sourceUpdatedAt: parsed.sourceUpdatedAt,
@@ -93,7 +93,7 @@ function number(value) {
   return result;
 }
 
-export function parseTotvsZip(buffer, reportPeriod, { totvsOnly = false } = {}) {
+export function parseMgiZip(buffer, reportPeriod, { mgiOnly = false } = {}) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(reportPeriod)) throw new Error('Informe o mês e ano selecionados na exportação.');
   if (buffer.length > 10 * 1024 * 1024) throw new Error('O ZIP deve ter no máximo 10 MB.');
   let size = 0,
@@ -113,7 +113,7 @@ export function parseTotvsZip(buffer, reportPeriod, { totvsOnly = false } = {}) 
     const name = path.split(/[\\/]/).pop();
     const key = normalizeName(name);
     if (
-      totvsOnly &&
+      mgiOnly &&
       ![names.categories, names.monthly, names.opened, names.closed, 'Status_cargas.csv'].some(
         (required) => normalizeName(required) === key,
       )
@@ -152,7 +152,7 @@ export function parseTotvsZip(buffer, reportPeriod, { totvsOnly = false } = {}) 
   if (!source || !/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}:\d{2}$/.test(source))
     throw new Error('Status_cargas.csv ausente ou sem data válida.');
   const sourceUpdatedAt = `${source.slice(6, 10)}-${source.slice(3, 5)}-${source.slice(0, 2)}T${source.slice(11)}`;
-  if (totvsOnly) {
+  if (mgiOnly) {
     if (!tables.has(normalizeName(names.categories)))
       throw new Error(`Arquivo obrigatório ausente: ${names.categories}`);
     const periods = table('monthly').length

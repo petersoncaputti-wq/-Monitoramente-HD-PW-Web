@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireUser } from '../auth.mjs';
 import { query } from '../db.mjs';
-import { mapTotvsImports } from '../services/totvs-data.service.mjs';
+import { mapMgiImports } from '../services/mgi-data.service.mjs';
 
 export function createDataRouter({ execute = query, authenticate = requireUser } = {}) {
   const router = Router();
@@ -29,7 +29,7 @@ export function createDataRouter({ execute = query, authenticate = requireUser }
     response.json(result.rows);
   });
 
-  router.get('/totvs-imports', async (_request, response) => {
+  router.get(['/mgi-imports', '/totvs-imports'], async (_request, response) => {
     const result = await query(
       `select ticket->>'Caso n.º' as ticket_id,
             ticket->>'Resumo' as description,
@@ -42,7 +42,7 @@ export function createDataRouter({ execute = query, authenticate = requireUser }
       ) with ordinality as items(ticket, position)
       order by importacao.imported_at desc, importacao.id desc, items.position desc`,
     );
-    response.json(mapTotvsImports(result.rows));
+    response.json(mapMgiImports(result.rows));
   });
 
   router.get('/pw-users/:sourceKind', async (request, response) => {

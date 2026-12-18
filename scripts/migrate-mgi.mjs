@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createPool } from '../server/db.mjs';
 const pool = createPool({ migration: true });
 try {
-  await pool.query(await readFile(new URL('../azure/totvs-schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('../azure/mgi-schema.sql', import.meta.url), 'utf8'));
   const result = await pool.query(`select indexdef from pg_indexes
     where schemaname = 'public' and tablename = 'totvs_imports'
       and indexname = 'totvs_imports_zip_period_uidx'`);
@@ -12,9 +12,9 @@ try {
     const identifier = `"${appRole.replaceAll('"', '""')}"`;
     await pool.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON public.totvs_imports TO ${identifier}`);
     await pool.query(`GRANT USAGE ON SEQUENCE public.totvs_imports_id_seq TO ${identifier}`);
-    console.log('Permissões da tabela TOTVS atualizadas para o usuário da aplicação.');
+    console.log('Permissões da tabela MGI atualizadas para o usuário da aplicação.');
   } else {
-    console.log('Configure DB_APP_USER para conceder as permissões de importação e limpeza da tabela TOTVS.');
+    console.log('Configure DB_APP_USER para conceder as permissões de importação e limpeza da tabela MGI.');
   }
   console.log('Tabela public.totvs_imports verificada: XLSX cumulativo e ZIP único por mês.');
 } finally {

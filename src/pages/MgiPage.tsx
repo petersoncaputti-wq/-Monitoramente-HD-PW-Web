@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react';
 import { PanelShell } from '@/components/PanelShell';
 import { TicketKpiCard } from '@/components/TicketKpiCard';
-import { getTotvsCategories } from '@/utils/totvsKpis';
-import { TotvsMonthlyEvolution } from '@/components/TotvsMonthlyEvolution';
+import { getMgiCategories } from '@/utils/mgiKpis';
+import { MgiMonthlyEvolution } from '@/components/MgiMonthlyEvolution';
 import { TicketsTab } from '@/components/TicketsTab';
 import type { TicketRow } from '@/types/monitoring';
 
-interface TotvsData {
+interface MgiData {
   reportPeriod: string;
   sourceUpdatedAt: string;
   lists: Record<string, { label: string; count: number }[]>;
@@ -32,7 +32,7 @@ const sourceLabel = (value: string) =>
 const inputClass =
   'h-11 rounded-2xl border border-brand-100 bg-white px-3 text-sm text-surface-900 focus:outline-none focus:ring-2 focus:ring-brand-300';
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/totvs${path}`, { ...init, credentials: 'same-origin' });
+  const response = await fetch(`/api/mgi${path}`, { ...init, credentials: 'same-origin' });
   const body = await response.json().catch(() => null);
   if (!response.ok || !body) throw new Error(body?.error || 'Não foi possível acessar os dados do MGI.');
   return body;
@@ -41,8 +41,10 @@ const chartColors = ['#28734c', '#438bcc', '#d4a21b', '#7c65b5', '#38999b'];
 const shortCategory = (label: string) =>
   label
     .replace(/^TI\s*-\s*TOTVS\s+TCOP\s*-\s*/i, '')
+    .replace(/\bTOTVS\b/gi, '')
+    .trim()
     .replace(/\s*-\s*$/, '')
-    .replace(/\|/g, '/');
+    .replace(/\|/g, '/') || 'Categoria histórica';
 type ChartItem = { label: string; count: number };
 
 function CategoryVolumeChart({ items }: { items: ChartItem[] }) {
@@ -60,8 +62,8 @@ function CategoryVolumeChart({ items }: { items: ChartItem[] }) {
                 <div
                   tabIndex={0}
                   role="img"
-                  aria-label={`${row.label}: ${format(row.count)} aberturas`}
-                  title={`${row.label}: ${format(row.count)}`}
+                  aria-label={`${shortCategory(row.label)}: ${format(row.count)} aberturas`}
+                  title={`${shortCategory(row.label)}: ${format(row.count)}`}
                   className="h-full rounded-t-xl transition hover:opacity-80 focus:outline-none focus:ring-2 focus:ring-brand-300 focus:ring-offset-2"
                   style={{ backgroundColor: chartColors[index % chartColors.length] }}
                 />
@@ -88,7 +90,7 @@ function CategoryShareChart({ items, total }: { items: ChartItem[]; total: numbe
     <div>
       <div
         role="img"
-        aria-label={`Participação nas aberturas TOTVS: ${items.map((row) => `${shortCategory(row.label)} ${total ? format((row.count / total) * 100) + '%' : 'não disponível'}`).join('; ')}`}
+        aria-label={`Participação nas aberturas do histórico ZIP: ${items.map((row) => `${shortCategory(row.label)} ${total ? format((row.count / total) * 100) + '%' : 'não disponível'}`).join('; ')}`}
         className="relative mx-auto mb-6 grid h-48 w-48 place-items-center rounded-full"
         style={{ background: total ? `conic-gradient(${stops.join(',')})` : '#e8f2e4' }}
       >
@@ -123,7 +125,7 @@ function LeadingCategoryGauge({ item, total }: { item: ChartItem; total: number 
       <p className="kpi-card-title">Participação do principal motivo</p>
       <div
         role="img"
-        aria-label={`${shortCategory(item.label)}: ${total ? format(share) + '%' : 'não disponível'} do recorte TOTVS`}
+        aria-label={`${shortCategory(item.label)}: ${total ? format(share) + '%' : 'não disponível'} do recorte histórico`}
         className="mx-auto mt-4 grid h-28 w-28 place-items-center rounded-full"
         style={{ background: `conic-gradient(#28734c ${share}%, #e8f2e4 0)` }}
       >
@@ -138,10 +140,10 @@ function LeadingCategoryGauge({ item, total }: { item: ChartItem; total: number 
   );
 }
 
-export function TotvsPage({ canManage }: { canManage: boolean }) {
+export function MgiPage({ canManage }: { canManage: boolean }) {
   const [snapshots, setSnapshots] = useState<Snapshot[]>([]);
   const [snapshotId, setSnapshotId] = useState('');
-  const [data, setData] = useState<TotvsData | null>(null);
+  const [data, setData] = useState<MgiData | null>(null);
   const [hasDetailed, setHasDetailed] = useState(false);
   const [reportPeriod, setReportPeriod] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -159,10 +161,10 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
         if (cancelled) return;
         setSnapshots(list);
         if (list[0]) {
-          const consolidated = await request<{ id: string; payload: TotvsData | null }>('/consolidated');
+          const consolidated = await request<{ id: string; payload: MgiData | null }>('/consolidated');
           const result = consolidated.payload
             ? consolidated
-            : await request<{ id: string; payload: TotvsData }>(`/${list[0].id}`);
+            : await request<{ id: string; payload: MgiData }>(`/${list[0].id}`);
           if (!cancelled) {
             setData(result.payload);
             setSnapshotId(result.id);
@@ -185,7 +187,7 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
     setError('');
     setMessage('');
     try {
-      const result = await request<{ id: string; payload: TotvsData }>(`/${id}`);
+      const result = await request<{ id: string; payload: MgiData }>(`/${id}`);
       setData(result.payload);
       setSnapshotId(result.id);
     } catch (cause) {
@@ -203,7 +205,7 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
     try {
       if ((!isXlsx && !file.name.toLowerCase().endsWith('.zip')) || file.size > 10 * 1024 * 1024)
         throw new Error('Selecione um XLSX ou ZIP de até 10 MB.');
-      const result = await request<{ id: string; payload: TotvsData }>(
+      const result = await request<{ id: string; payload: MgiData }>(
         `?period=${encodeURIComponent(reportPeriod)}&scope=all`,
         {
           method: 'POST',
@@ -215,14 +217,14 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
           body: file,
         },
       );
-      const displayed = isXlsx ? await request<{ id: string; payload: TotvsData }>('/consolidated') : result;
+      const displayed = isXlsx ? await request<{ id: string; payload: MgiData }>('/consolidated') : result;
       setData(displayed.payload);
       setSnapshotId(displayed.id);
       if (isXlsx) setHasDetailed(true);
       setMessage(
         isXlsx
           ? 'Relatório adicionado ao histórico. Novos chamados foram incluídos e IDs repetidos foram atualizados sem duplicação.'
-          : 'Mês atualizado. O acumulado anterior deste mês foi substituído; somente categorias identificadas como TOTVS são salvas.',
+          : 'Mês atualizado. O acumulado anterior deste mês foi substituído; somente categorias do histórico ZIP são salvas.',
       );
       setSnapshots(await request<Snapshot[]>(''));
     } catch (cause) {
@@ -259,7 +261,7 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
   return (
     <div className="mt-6 space-y-6" aria-busy={busy}>
       <PanelShell title="MGI · Chamados" description="Relatórios detalhados de atendimento e histórico de importações.">
-        {import.meta.env.DEV && import.meta.env.VITE_TOTVS_LOCAL_PREVIEW === 'true' && (
+        {import.meta.env.DEV && import.meta.env.VITE_MGI_LOCAL_PREVIEW === 'true' && (
           <p className="mb-5 rounded-2xl bg-yellow-50 p-4 text-sm text-yellow-800">
             Prévia local: os arquivos importados ficam salvos apenas neste computador. A conexão com o banco do portal
             não está ativa neste teste.
@@ -329,7 +331,7 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
                   pode ser desfeita pelo painel. A tabela e os dados do PW serão preservados.
                 </p>
                 <label className="flex max-w-sm flex-col gap-2 text-sm font-medium">
-                  Digite LIMPAR TOTVS
+                  Digite LIMPAR MGI
                   <input
                     value={confirmation}
                     onChange={(event) => setConfirmation(event.target.value)}
@@ -340,7 +342,7 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
                 </label>
                 <div className="flex gap-3">
                   <button
-                    disabled={busy || confirmation !== 'LIMPAR TOTVS'}
+                    disabled={busy || confirmation !== 'LIMPAR MGI'}
                     className="rounded-xl bg-rose-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                   >
                     Confirmar limpeza
@@ -407,7 +409,9 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
         <>
           <PanelShell
             title={
-              data.scope === 'all' ? 'Relatório completo · múltiplos sistemas' : 'Recorte por menções a TOTVS/TCOP'
+              data.scope === 'all'
+                ? 'Relatório completo · múltiplos sistemas'
+                : 'Recorte por menções nos textos dos chamados'
             }
             description={`${data.tickets.length} chamados${snapshotId === 'consolidated' ? ' na base consolidada' : ` de ${data.sourceCount} registros no arquivo`}. Última importação em ${new Date(data.sourceUpdatedAt).toLocaleString('pt-BR')}.`}
           >
@@ -426,11 +430,11 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
               finalizados com data de resolução: mantidos no status informado.
             </p>
           </PanelShell>
-          <TicketsTab key={snapshotId} rows={data.tickets} detailedTotvs />
+          <TicketsTab key={snapshotId} rows={data.tickets} detailedMgi />
         </>
       ) : (
         data && (
-          <TotvsIndicators
+          <MgiIndicators
             data={data}
             snapshots={snapshots.filter((row) => row.kind !== 'detailed')}
             disabled={busy}
@@ -445,18 +449,18 @@ export function TotvsPage({ canManage }: { canManage: boolean }) {
   );
 }
 
-export function TotvsIndicators({
+export function MgiIndicators({
   data,
   snapshots = [],
   onSelectPeriod,
   disabled = false,
 }: {
-  data: TotvsData;
+  data: MgiData;
   snapshots?: Snapshot[];
   onSelectPeriod?: (period: string) => void;
   disabled?: boolean;
 }) {
-  const { items, identifiedOpened } = getTotvsCategories(data.lists.categories);
+  const { items, identifiedOpened } = getMgiCategories(data.lists.categories);
   const latestPeriod =
     snapshots
       .map((row) => row.report_period)
@@ -464,7 +468,7 @@ export function TotvsIndicators({
       .slice(-1)[0] ?? data.reportPeriod;
   return (
     <>
-      <TotvsMonthlyEvolution
+      <MgiMonthlyEvolution
         snapshots={snapshots}
         endPeriod={latestPeriod}
         selectedPeriod={data.reportPeriod}
@@ -472,18 +476,18 @@ export function TotvsIndicators({
         disabled={disabled}
       />
       <PanelShell
-        title="Chamados TOTVS"
+        title="MGI · Histórico ZIP"
         description={`Período exportado: ${periodLabel(data.reportPeriod)} · Carga: ${sourceLabel(data.sourceUpdatedAt)}.`}
       >
         {items.length ? (
           <div className="grid auto-rows-fr gap-4 sm:grid-cols-2 xl:grid-cols-4">
             <TicketKpiCard
-              title="Aberturas identificadas como TOTVS"
+              title="Aberturas do histórico ZIP"
               value={format(identifiedOpened)}
-              helperText="Soma das categorias TOTVS presentes no relatório exportado. A lista pode ser um ranking parcial."
+              helperText="Soma das categorias do histórico ZIP presentes no relatório exportado. A lista pode ser um ranking parcial."
             />
             <TicketKpiCard
-              title="Categorias TOTVS"
+              title="Categorias do histórico ZIP"
               value={format(items.length)}
               helperText="Categorias identificadas neste recorte."
             />
@@ -496,13 +500,12 @@ export function TotvsIndicators({
           </div>
         ) : (
           <p role="status" className="rounded-2xl border border-dashed border-brand-100 p-6 text-sm text-surface-700">
-            Nenhuma categoria identificada como TOTVS nesta importação. Isso não confirma ausência de chamados; confira
-            o relatório de categorias exportado.
+            Nenhuma categoria identificada no histórico ZIP nesta importação. Isso não confirma ausência de chamados;
+            confira o relatório de categorias exportado.
           </p>
         )}
         <p className="mt-5 text-sm leading-6 text-surface-700">
-          SLA, encerramentos, tempo médio, backlog e satisfação não estão disponíveis exclusivamente para TOTVS neste
-          pacote.
+          SLA, encerramentos, tempo médio, backlog e satisfação não estão disponíveis para este recorte no pacote.
         </p>
       </PanelShell>
       {items.length > 0 && (
@@ -511,14 +514,14 @@ export function TotvsIndicators({
             <div className="xl:col-span-2">
               <PanelShell
                 title="Volume por motivo"
-                description={`Aberturas identificadas nas categorias TOTVS · ${periodLabel(data.reportPeriod)}.`}
+                description={`Aberturas identificadas nas categorias do histórico ZIP · ${periodLabel(data.reportPeriod)}.`}
               >
                 <CategoryVolumeChart items={items} />
               </PanelShell>
             </div>
             <PanelShell
               title="Distribuição por motivo"
-              description="Participação no recorte TOTVS identificado."
+              description="Participação no recorte histórico identificado."
               tone="soft"
             >
               <CategoryShareChart items={items} total={identifiedOpened ?? 0} />
@@ -526,7 +529,7 @@ export function TotvsIndicators({
           </div>
           <PanelShell
             title="Detalhamento das categorias"
-            description="Valores da origem e participação nas aberturas identificadas como TOTVS."
+            description="Valores da origem e participação nas aberturas do histórico ZIP."
           >
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -539,7 +542,7 @@ export function TotvsIndicators({
                       Abertos
                     </th>
                     <th className="p-3 text-right" scope="col">
-                      Participação no recorte TOTVS
+                      Participação no recorte histórico
                     </th>
                   </tr>
                 </thead>
@@ -547,7 +550,7 @@ export function TotvsIndicators({
                   {items.map((row, index) => (
                     <tr key={`${row.label}-${index}`} className="border-b border-brand-100">
                       <th scope="row" className="p-3 font-medium text-surface-900">
-                        {row.label}
+                        {shortCategory(row.label)}
                       </th>
                       <td className="p-3 text-right">{format(row.count)}</td>
                       <td className="p-3 text-right">

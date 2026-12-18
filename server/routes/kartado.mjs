@@ -1,7 +1,8 @@
 /**
  * Kartado Router — /api/v1/kartado/*
- * Fonte única: https://api.kartado.com.br
- * Somente usuários ativos (active=true enviado em toda consulta).
+ * Fonte: Databricks da Kartado (KARTADO_DBX_CREDENTIALS[_DIR]), uma credencial por
+ * concessão; usuários e equipes = quem teve atividade nos últimos 30 dias.
+ * Sem credenciais do Databricks, volta para https://api.kartado.com.br (só usuários ativos).
  * Sem mock. Sem dados legados.
  *
  * Segurança: estas rotas usam a conta de serviço do Kartado. Não exponha
@@ -28,6 +29,7 @@ import {
   buildReportingMetrics,
 } from '../services/kartado-analytics.service.mjs';
 import { createBoundedCache } from '../services/bounded-cache.mjs';
+import * as dbx from '../services/kartado-databricks.service.mjs';
 
 export const kartadoRouter = Router();
 
@@ -59,9 +61,39 @@ function sendKartadoError(res, err, context, extra = {}) {
   return res.status(status).json({ success: false, error: message, ...extra });
 }
 
-const SOURCE = { source: 'api.kartado.com.br — tempo real — somente usuários ativos' };
+const API_SOURCE = { source: 'api.kartado.com.br — tempo real — somente usuários ativos' };
+const DBX_SOURCE = {
+  source: 'Databricks Kartado — carga a cada 3 h — usuários e equipes com atividade nos últimos 30 dias',
+};
+// Com credenciais do Databricks configuradas, ele é a única fonte destas rotas.
+// Sem elas, as rotas continuam na API REST (reversão só pela configuração).
+const useDbx = () => dbx.databricksConfigured();
+// Mantido para os trechos da API, que só rodam quando o Databricks não está configurado.
+const SOURCE = API_SOURCE;
+
+// Resolve o texto livre (nome vindo do Copilot) para uma concessão, em 3 passos
+// seguros: exato → substring único → todas as palavras (>3 letras) únicas.
+// Várias concessões começam com "Ecovias": testar só a 1ª palavra misturaria unidades.
+function matchCompany(companies, term) {
+  const searchTerm = (term || '').toLowerCase().trim();
+  if (!searchTerm) return null;
+  let match = companies.find((c) => c.name?.toLowerCase().trim() === searchTerm);
+  if (!match) {
+    const substringMatches = companies.filter((c) => c.name?.toLowerCase().includes(searchTerm));
+    if (substringMatches.length === 1) match = substringMatches[0];
+  }
+  if (!match) {
+    const words = searchTerm.split(/\s+/).filter((w) => w.length > 3);
+    if (words.length) {
+      const wordMatches = companies.filter((c) => words.every((w) => c.name?.toLowerCase().includes(w)));
+      if (wordMatches.length === 1) match = wordMatches[0];
+    }
+  }
+  return match || null;
+}
 
 function requireCreds(_req, res) {
+  if (useDbx()) return { databricks: true };
   const username = process.env.KARTADO_USERNAME;
   const password = process.env.KARTADO_PASSWORD;
   if (!username || !password) {
@@ -87,6 +119,10 @@ kartadoRouter.post('/companies', async (req, res) => {
   const creds = requireCreds(req, res);
   if (!creds) return;
   try {
+    if (creds.databricks) {
+      const companies = await dbx.listCompanies();
+      return res.json({ success: true, ...DBX_SOURCE, companies, count: companies.length });
+    }
     const { token, user, latencyMs } = await getToken(creds.username, creds.password);
     const companies = await listCompanies(token);
     res.json({
@@ -114,6 +150,18 @@ kartadoRouter.post('/search', async (req, res) => {
   if (!query.trim()) return res.status(400).json({ success: false, error: 'query não pode estar vazia.' });
 
   try {
+    if (creds.databricks) {
+      const data = await dbx.listUsers(null, companyUuid, { search: query.trim() });
+      return res.json({
+        success: true,
+        ...DBX_SOURCE,
+        query,
+        companyUuid,
+        total: data.totalCount,
+        returned: data.users.length,
+        users: data.users,
+      });
+    }
     const { token, latencyMs: authMs } = await getToken(creds.username, creds.password);
     const data = await listUsers(token, companyUuid, { pageSize: 100, search: query.trim() });
     const users = data.users.map((u) => {
@@ -160,6 +208,29 @@ kartadoRouter.post('/reportings', async (req, res) => {
   if (!companyUuid) return res.status(400).json({ success: false, error: 'companyUuid é obrigatório.' });
 
   try {
+    if (creds.databricks) {
+      const data = await dbx.listReportings(null, companyUuid, {
+        pageSize: Math.min(parseInt(pageSize) || 50, 100),
+        foundAtAfter,
+        foundAtBefore,
+        origin,
+        maxPages: Math.min(Math.max(parseInt(maxPages) || 1, 1), 2),
+      });
+      return res.json({
+        success: true,
+        ...DBX_SOURCE,
+        companyUuid,
+        filter: { foundAtAfter, foundAtBefore, origin },
+        pagination: {
+          returned: data.reportings.length,
+          totalApi: data.totalCount,
+          totalPages: data.totalPages,
+          isFirstPage: data.isFirstPage,
+        },
+        reportings: data.reportings,
+        metrics: buildReportingMetrics(data.reportings, data.totalCount, null, data.isFirstPage),
+      });
+    }
     const { token, latencyMs: authMs } = await getToken(creds.username, creds.password);
     const requestedPageSize = Math.min(parseInt(pageSize) || 50, 100);
     let data;
@@ -219,6 +290,19 @@ const healthCache = createBoundedCache({ max: 100, ttlMs: DASHBOARD_CACHE_TTL_MS
 const healthInFlight = new Map();
 
 async function loadHealthDashboard(company, credentials) {
+  if (credentials.databricks) {
+    const d = await dbx.loadCompanyDashboard(company.uuid);
+    return buildConcessaoDashboard(
+      company,
+      { users: [], totalCount: 0 },
+      d.reportings,
+      null,
+      d.job,
+      null,
+      d.reportingsMes,
+      d.photos15d,
+    );
+  }
   const auth = await getToken(credentials.username, credentials.password);
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
@@ -318,6 +402,62 @@ kartadoRouter.post('/dashboard', async (req, res) => {
 
   const { companyUuid, companyName, concessaoNome, pageSize = 100, summaryOnly = false } = req.body;
   const { log, add } = makeLogger('dash');
+
+  if (creds.databricks) {
+    try {
+      const companies = await dbx.listCompanies();
+      const selected = UUID_LIKE.test(companyUuid || '')
+        ? companies.find((c) => c.uuid === companyUuid.toLowerCase()) || {
+            uuid: companyUuid,
+            id: companyUuid,
+            name: companyName || companyUuid,
+          }
+        : matchCompany(companies, companyUuid || concessaoNome) || (companies.length === 1 ? companies[0] : null);
+      if (!selected) {
+        add('2', 'info', `${companies.length} concessões — selecione uma`);
+        return res.json({ success: false, requiresCompany: true, companies, log, ...DBX_SOURCE });
+      }
+      add('2', 'ok', `Concessão: ${selected.name}`);
+      const t0 = Date.now();
+      // Sempre a carga completa: é rápida no Databricks e o resumo daria uma saúde diferente
+      // (sem os pilares de fotos e programações).
+      const d = await dbx.loadCompanyDashboard(selected.uuid);
+      add('3', 'ok', 'Carga Databricks completa', Date.now() - t0);
+      const dash = buildConcessaoDashboard(
+        selected,
+        d.users,
+        d.reportings,
+        d.inventory,
+        d.job,
+        d.firm,
+        d.reportingsMes,
+        d.photos15d,
+      );
+      const payload = {
+        success: true,
+        ...DBX_SOURCE,
+        fetchedAt: new Date().toISOString(),
+        company: selected,
+        companies,
+        pagination: {
+          users: { returned: d.users.users.length, totalApi: d.users.totalCount, totalPages: 1 },
+          reportings: {
+            returned: d.reportings.reportings.length,
+            totalApi: d.reportings.totalCount,
+            totalPages: d.reportings.totalPages,
+          },
+        },
+        dashboard: dash,
+        summaryOnly,
+        log,
+      };
+      if (res.locals.dashboardCacheKey) dashboardCache.set(res.locals.dashboardCacheKey, payload);
+      return res.json(payload);
+    } catch (err) {
+      add(err.step || 'error', 'err', publicKartadoError(err).message);
+      return sendKartadoError(res, err, 'dashboard', { log, ...DBX_SOURCE });
+    }
+  }
 
   // Detecta se o valor passado é um UUID real (contém '-') ou um nome/texto livre
   const inputIsUuid = companyUuid && companyUuid.includes('-');
@@ -554,6 +694,39 @@ kartadoRouter.post('/multi', async (req, res) => {
   const { pageSize = 100 } = req.body;
   const { log, add } = makeLogger('multi');
 
+  if (creds.databricks) {
+    try {
+      const companies = await dbx.listCompanies();
+      add(
+        'companies',
+        'ok',
+        `${companies.length} concessão(ões) com credencial: ${companies.map((c) => c.name).join(', ')}`,
+      );
+      if (!companies.length)
+        return res.status(403).json({ success: false, error: 'Nenhuma credencial do Databricks configurada.', log });
+      const t0 = Date.now();
+      // Uma consulta por credencial: cada service principal só enxerga a sua concessão.
+      const settled = await Promise.allSettled(companies.map((c) => dbx.loadCompanyDashboard(c.uuid)));
+      const raw = settled.map((r, i) => {
+        if (r.status === 'fulfilled') return { company: companies[i], ...r.value };
+        const error = publicKartadoError(r.reason).message;
+        add('load', 'warn', `${companies[i].name}: ${error}`);
+        return {
+          company: companies[i],
+          users: { users: [], totalCount: 0, error },
+          reportings: { reportings: [], totalCount: 0, error },
+        };
+      });
+      add('load', 'ok', 'Carga concluída', Date.now() - t0);
+      const dashboard = buildMultiDashboard(raw);
+      dashboard.source = DBX_SOURCE.source;
+      return res.json({ success: true, ...DBX_SOURCE, fetchedAt: new Date().toISOString(), dashboard, log });
+    } catch (err) {
+      add(err.step || 'error', 'err', publicKartadoError(err).message);
+      return sendKartadoError(res, err, 'multi', { log, ...DBX_SOURCE });
+    }
+  }
+
   try {
     add('auth', 'run', 'POST /token/login/');
     const auth = await getToken(creds.username, creds.password);
@@ -625,9 +798,10 @@ kartadoRouter.post('/reportings/page', async (req, res) => {
   const started = Date.now();
   let stage = 'authentication';
   try {
-    const { token } = await getToken(creds.username, creds.password);
     stage = 'kartado';
-    const data = await listReportingPage(token, companyUuid, page, kind);
+    const data = creds.databricks
+      ? await dbx.listReportingPage(null, companyUuid, page, kind)
+      : await listReportingPage((await getToken(creds.username, creds.password)).token, companyUuid, page, kind);
     stage = 'normalization';
     const metrics = buildReportingMetrics(data.items, data.totalCount);
     if (data.failedRecords.length)
@@ -664,5 +838,44 @@ kartadoRouter.post('/reportings/page', async (req, res) => {
           ? 'Falha na autenticação com o Kartado.'
           : 'Falha ao consultar o Kartado.';
     res.status(status).json({ error: reason, page, stage });
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /rdo e /contratos — só existem no Databricks (a API REST nunca foi usada para isso).
+// ─────────────────────────────────────────────────────────────────────────────
+function databricksOnly(req, res) {
+  const { companyUuid } = req.body || {};
+  if (typeof companyUuid !== 'string' || !UUID_LIKE.test(companyUuid)) {
+    res.status(400).json({ success: false, error: 'Unidade inválida.' });
+    return null;
+  }
+  if (!useDbx() || !dbx.hasCredential(companyUuid.toLowerCase())) {
+    res.status(404).json({ success: false, error: 'Dados disponíveis só pelo Databricks da Kartado.' });
+    return null;
+  }
+  return companyUuid.toLowerCase();
+}
+
+kartadoRouter.post('/rdo', async (req, res) => {
+  const companyUuid = databricksOnly(req, res);
+  if (!companyUuid) return;
+  const month = typeof req.body.month === 'string' ? req.body.month : '';
+  try {
+    const data = await dbx.listRdos(companyUuid, { month });
+    res.set('Cache-Control', 'no-store').json({ success: true, ...DBX_SOURCE, ...data });
+  } catch (err) {
+    sendKartadoError(res, err, 'rdo');
+  }
+});
+
+kartadoRouter.post('/contratos', async (req, res) => {
+  const companyUuid = databricksOnly(req, res);
+  if (!companyUuid) return;
+  try {
+    const data = await dbx.listContracts(companyUuid);
+    res.set('Cache-Control', 'no-store').json({ success: true, ...DBX_SOURCE, ...data });
+  } catch (err) {
+    sendKartadoError(res, err, 'contratos');
   }
 });

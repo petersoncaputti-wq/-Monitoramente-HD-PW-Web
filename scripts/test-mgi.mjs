@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { zipSync, strToU8, unzipSync } from 'fflate';
-import { parseTotvsZip, parseCsv, selectTotvsPayload } from '../server/services/totvs-import.service.mjs';
+import { parseMgiZip, parseCsv, selectMgiPayload } from '../server/services/mgi-import.service.mjs';
 
 const zipPath = process.argv[2];
 if (!zipPath) throw new Error('Informe o ZIP de referência.');
 const buffer = await readFile(zipPath);
-const actual = parseTotvsZip(buffer, '2026-08');
+const actual = parseMgiZip(buffer, '2026-08');
 assert.equal(actual.inventory.length, 31);
-const stored = selectTotvsPayload(actual);
+const stored = selectMgiPayload(actual);
 assert.deepEqual(Object.keys(stored).sort(), ['lists', 'reportPeriod', 'sourceUpdatedAt']);
 assert.deepEqual(Object.keys(stored.lists), ['categories']);
 assert.equal(stored.lists.categories.length, 3);
@@ -51,19 +51,19 @@ assert.deepEqual(parseCsv('a,b\r\n1,"nome, sobrenome"\r\n2,"linha\ncom ""aspas""
   ['2', 'linha\ncom "aspas"'],
 ]);
 assert.throws(() => parseCsv('a,"sem fechamento'));
-assert.throws(() => parseTotvsZip(buffer, '2026-13'));
-assert.throws(() => parseTotvsZip(Buffer.from('invalid'), '2026-08'));
-assert.throws(() => parseTotvsZip(zipSync({ 'outro.csv': strToU8('a,b\n1,2') }), '2026-08'));
+assert.throws(() => parseMgiZip(buffer, '2026-13'));
+assert.throws(() => parseMgiZip(Buffer.from('invalid'), '2026-08'));
+assert.throws(() => parseMgiZip(zipSync({ 'outro.csv': strToU8('a,b\n1,2') }), '2026-08'));
 const files = unzipSync(buffer);
 const satisfaction = Object.keys(files).find((name) => name.startsWith('Satisfação_Global'));
 delete files[satisfaction];
-const missing = parseTotvsZip(zipSync(files), '2026-08');
+const missing = parseMgiZip(zipSync(files), '2026-08');
 assert.equal(missing.series.find((row) => row.period === '2026-08').satisfaction, undefined, 'Ausência não vira zero');
 assert.ok(missing.warnings.some((row) => row.includes('Arquivos ausentes')));
 const duplicate = { ...files, ['duplicado/' + Object.keys(files)[0]]: files[Object.keys(files)[0]] };
-assert.throws(() => parseTotvsZip(zipSync(duplicate), '2026-08'), /duplicado/i);
-const wrongPeriod = parseTotvsZip(buffer, '2026-07');
+assert.throws(() => parseMgiZip(zipSync(duplicate), '2026-08'), /duplicado/i);
+const wrongPeriod = parseMgiZip(buffer, '2026-07');
 assert.ok(wrongPeriod.warnings.some((row) => row.includes('Confira o período')));
 console.log(
-  'TOTVs: referência real, previsões, divergências, período incorreto, CSV com aspas, ZIP inválido, duplicatas e ausência de dados verificados.',
+  'MGI: referência real, previsões, divergências, período incorreto, CSV com aspas, ZIP inválido, duplicatas e ausência de dados verificados.',
 );

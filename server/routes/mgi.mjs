@@ -1,17 +1,17 @@
 import express, { Router } from 'express';
 import { requireUser, requireAdmin } from '../auth.mjs';
 import { query } from '../db.mjs';
-import { parseTotvsZip, selectTotvsPayload } from '../services/totvs-import.service.mjs';
-import { parseTotvsXlsx } from '../services/totvs-xlsx.service.mjs';
-import { consolidateTotvsImports } from '../services/totvs-data.service.mjs';
+import { parseMgiZip, selectMgiPayload } from '../services/mgi-import.service.mjs';
+import { parseMgiXlsx } from '../services/mgi-xlsx.service.mjs';
+import { consolidateMgiImports } from '../services/mgi-data.service.mjs';
 
-export function createTotvsRouter({ execute = query, authenticate = requireUser, admin = requireAdmin } = {}) {
+export function createMgiRouter({ execute = query, authenticate = requireUser, admin = requireAdmin } = {}) {
   const router = Router();
   const query = execute;
   router.use(authenticate);
   router.delete('/', admin, express.json({ limit: '1kb' }), async (request, response) => {
-    if (request.body?.confirmation !== 'LIMPAR TOTVS')
-      return response.status(400).json({ error: 'Digite LIMPAR TOTVS para confirmar.' });
+    if (request.body?.confirmation !== 'LIMPAR MGI')
+      return response.status(400).json({ error: 'Digite LIMPAR MGI para confirmar.' });
     try {
       const result = await query('DELETE FROM public.totvs_imports');
       response.json({ deleted: result.rowCount });
@@ -19,7 +19,7 @@ export function createTotvsRouter({ execute = query, authenticate = requireUser,
       if (error.code === '42501')
         return response.status(403).json({
           error:
-            'O usuário do banco precisa de permissão DELETE em public.totvs_imports. Solicite ao administrador do Azure.',
+            'O usuário do banco precisa de permissão DELETE na tabela de importações do MGI. Solicite ao administrador do Azure.',
         });
       throw error;
     }
@@ -34,7 +34,7 @@ export function createTotvsRouter({ execute = query, authenticate = requireUser,
     const result = await query(
       "select id, payload from totvs_imports where payload->>'kind' = 'detailed' order by imported_at desc, id desc",
     );
-    response.json(consolidateTotvsImports(result.rows) ?? { id: 'consolidated', payload: null });
+    response.json(consolidateMgiImports(result.rows) ?? { id: 'consolidated', payload: null });
   });
   router.get('/:id', async (request, response) => {
     if (!/^\d+$/.test(request.params.id)) return response.status(400).json({ error: 'Importação inválida.' });
@@ -54,10 +54,10 @@ export function createTotvsRouter({ execute = query, authenticate = requireUser,
       try {
         if (!Buffer.isBuffer(request.body)) throw new Error('Envie um arquivo ZIP.');
         if (request.is('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')) {
-          payload = parseTotvsXlsx(request.body, String(request.query.scope || 'all'));
+          payload = parseMgiXlsx(request.body, String(request.query.scope || 'all'));
         } else {
-          const parsed = parseTotvsZip(request.body, String(request.query.period || ''), { totvsOnly: true });
-          payload = selectTotvsPayload(parsed);
+          const parsed = parseMgiZip(request.body, String(request.query.period || ''), { mgiOnly: true });
+          payload = selectMgiPayload(parsed);
         }
       } catch (error) {
         return response.status(400).json({ error: error.message || 'ZIP inválido.' });
@@ -78,19 +78,19 @@ export function createTotvsRouter({ execute = query, authenticate = requireUser,
       if (!result.rows[0])
         return response
           .status(503)
-          .json({ error: 'O armazenamento TOTVS precisa ser atualizado pelo administrador antes de importar.' });
+          .json({ error: 'O armazenamento MGI precisa ser atualizado pelo administrador antes de importar.' });
       response.json(result.rows[0]);
     },
   );
   router.use((error, _request, response, next) => {
     if (error.code === '42P01')
-      return response.status(503).json({ error: 'O armazenamento do painel TOTVs ainda não foi preparado.' });
+      return response.status(503).json({ error: 'O armazenamento do painel MGI ainda não foi preparado.' });
     if (error.code === '42P10' || error.code === '23505')
       return response
         .status(503)
-        .json({ error: 'O armazenamento TOTVS precisa ser atualizado pelo administrador antes de importar.' });
+        .json({ error: 'O armazenamento MGI precisa ser atualizado pelo administrador antes de importar.' });
     next(error);
   });
   return router;
 }
-export default createTotvsRouter();
+export default createMgiRouter();

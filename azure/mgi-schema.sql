@@ -17,12 +17,12 @@ CREATE UNIQUE INDEX IF NOT EXISTS totvs_imports_zip_period_uidx
   WHERE (payload->>'kind' IS DISTINCT FROM 'detailed');
 
 COMMENT ON TABLE public.totvs_imports IS
-  'Importações TOTVS: arquivos detalhados preservados e acumulados ZIP por mês.';
+  'Importações MGI: arquivos detalhados preservados e acumulados ZIP por mês.';
 COMMENT ON COLUMN public.totvs_imports.report_period IS
   'Mês selecionado na exportação, no formato YYYY-MM.';
 COMMENT ON COLUMN public.totvs_imports.source_updated_at IS
   'Data/hora da última carga na origem, no formato ISO local, sem fuso inferido.';
 COMMENT ON COLUMN public.totvs_imports.payload IS
-  'Indicadores identificados como TOTVS; sem armazenamento do arquivo ZIP.';
+  'Indicadores identificados como MGI; sem armazenamento do arquivo ZIP.';
 
 COMMIT;

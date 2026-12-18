@@ -14,6 +14,12 @@ export interface KartadoUser {
   expirationDate?: string | null;
   riskLevel?: 'danger' | 'warning' | 'info' | 'ok';
   risks?: Array<{ level: string; msg: string }>;
+  /** Databricks: usuário derivado da atividade (sem cadastro, e-mail ou validade). */
+  activityOnly?: boolean;
+  registros?: number | null;
+  ultimaAtividade?: string | null;
+  /** Databricks: equipes em que a pessoa registrou (o nome não identifica homônimos). */
+  equipes?: string[];
 }
 
 export interface KartadoReporting {
@@ -176,4 +182,106 @@ export async function loadKartadoReportings(
     throw new Error(result.error || 'Apontamentos Kartado indisponíveis.');
   }
   return result.metrics;
+}
+
+// ── RDO e Contratos (somente Databricks) ─────────────────────────────────────
+type Count = { name: string; count: number };
+export interface KartadoRdoData {
+  mes: string;
+  meses: Array<{ mes: string; total: number }>;
+  resumo: {
+    rdos: number;
+    dias: number;
+    diasSemTrabalho: number;
+    trabalhadores: number;
+    veiculos: number;
+    equipamentos: number;
+    ocorrencias: number;
+    apontamentos: number;
+  };
+  porAprovacao: Count[];
+  porEquipe: Count[];
+  maoDeObra: Count[];
+  ocorrencias: Array<{
+    rdo: string | null;
+    data: string | null;
+    origem: string | null;
+    descricao: string | null;
+    detalhe: string | null;
+    inicio: string | null;
+    fim: string | null;
+    duracao: string | null;
+  }>;
+  rdos: Array<{
+    uuid: string;
+    numero: string | null;
+    link: string | null;
+    data: string | null;
+    equipe: string | null;
+    subempreiteira: string | null;
+    responsavel: string | null;
+    fiscal: string | null;
+    aprovacao: string | null;
+    semTrabalho: boolean;
+    clima: string | null;
+    condicoes: string | null;
+    trabalhadores: number;
+    veiculos: number;
+    equipamentos: number;
+    ocorrencias: number;
+    apontamentos: number;
+    imagens: number;
+  }>;
+}
+
+export interface KartadoContractsData {
+  contratos: Array<{
+    uuid: string;
+    link: string | null;
+    nome: string | null;
+    status: string | null;
+    empresa: string | null;
+    numeroObjeto: string | null;
+    responsavel: string | null;
+    inicio: string | null;
+    fim: string | null;
+    valorTotal: number | null;
+    valorGasto: number | null;
+    pctGasto: number | null;
+    tipos: Array<{ tipo: string; secoes: number }>;
+    itens: number;
+  }>;
+  itensSaldoBaixo: Array<{
+    contrato: string | null;
+    codigo: string | null;
+    nome: string | null;
+    unidade: string | null;
+    tipo: string | null;
+    quantidade: number | null;
+    restante: number | null;
+  }>;
+  utilizacoes: Array<{ status: string; tipo: string | null; registros: number; valor: number }>;
+  avaliacoes: Array<{
+    contrato: string | null;
+    nome: string | null;
+    numero: string | null;
+    data: string | null;
+    status: string | null;
+    nota: number | null;
+    boletim: string | null;
+  }>;
+}
+
+export async function loadKartadoRdo(companyUuid: string, month = ''): Promise<KartadoRdoData> {
+  const result = await request<KartadoRdoData & { success: boolean; error?: string }>('/rdo', { companyUuid, month });
+  if (!result.success) throw new Error(result.error || 'RDOs indisponíveis.');
+  return result;
+}
+
+export async function loadKartadoContracts(companyUuid: string): Promise<KartadoContractsData> {
+  const result = await request<KartadoContractsData & { success: boolean; error?: string }>('/contratos', {
+    companyUuid,
+  });
+  if (!result.success) throw new Error(result.error || 'Contratos indisponíveis.');
+  return result;
 }

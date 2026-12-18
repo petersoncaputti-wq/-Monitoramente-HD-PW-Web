@@ -12,7 +12,7 @@ const KartadoTicketsPage = lazy(() =>
 );
 const KartadoEcoPage = lazy(() => import('@/pages/KartadoEcoPage').then((m) => ({ default: m.KartadoEcoPage })));
 const PropellerPage = lazy(() => import('@/pages/PropellerPage').then((m) => ({ default: m.PropellerPage })));
-const TotvsPage = lazy(() => import('@/pages/TotvsPage').then((m) => ({ default: m.TotvsPage })));
+const MgiPage = lazy(() => import('@/pages/MgiPage').then((m) => ({ default: m.MgiPage })));
 const UserSettingsPage = lazy(() => import('@/pages/UserSettingsPage').then((m) => ({ default: m.UserSettingsPage })));
 
 function PageLoading() {
@@ -67,8 +67,8 @@ export function DashboardPage() {
       return;
     }
 
-    if (requestedPath === '/totvs') {
-      navigate(DASHBOARD_ROUTES.totvs, { replace: true });
+    if (requestedPath === '/mgi') {
+      navigate(DASHBOARD_ROUTES.mgi, { replace: true });
       return;
     }
 
@@ -176,7 +176,7 @@ export function DashboardPage() {
                 Configurações
               </span>
             </>
-          ) : activeTab === 'totvs' ? (
+          ) : activeTab === 'mgi' ? (
             <>
               <span aria-hidden="true" className="text-brand-300">
                 /
@@ -328,11 +328,11 @@ export function DashboardPage() {
         {isHomePage ? <EngineeringSystemsHomePage systems={allowedSystems} /> : null}
         {canSeeActiveTab ? (
           <Suspense fallback={<PageLoading />}>
-            {activeTab === 'totvs' ? (
-              <TotvsPage
+            {activeTab === 'mgi' ? (
+              <MgiPage
                 canManage={
                   profile?.role === 'admin' ||
-                  (import.meta.env.DEV && import.meta.env.VITE_TOTVS_LOCAL_PREVIEW === 'true')
+                  (import.meta.env.DEV && import.meta.env.VITE_MGI_LOCAL_PREVIEW === 'true')
                 }
               />
             ) : null}

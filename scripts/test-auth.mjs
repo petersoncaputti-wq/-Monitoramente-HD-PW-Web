@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import express from 'express';
 import { PGlite } from '@electric-sql/pglite';
-import { createSessionStore, hashPassword, requireAdmin } from '../server/auth.mjs';
+import { createSessionStore, hashPassword, requireAdmin, userSystems, parseSystems } from '../server/auth.mjs';
 import { createAuthRouter } from '../server/routes/auth.mjs';
 import { createAdminUsersRouter } from '../server/routes/admin-users.mjs';
 import { createSystemAccess, systemForPath } from '../server/system-access.mjs';
@@ -31,12 +31,7 @@ const app = express();
 app.use(express.json());
 app.use(createSystemAccess({ authenticate: sessions.authenticateRequest }));
 // Rotas de dados de mentira, uma por sistema, para testar a liberação de painéis.
-for (const path of [
-  '/api/propeller/resumo',
-  '/api/data/totvs-imports',
-  '/api/data/storage',
-  '/api/kartado-audit/config',
-])
+for (const path of ['/api/propeller/resumo', '/api/data/mgi-imports', '/api/data/storage', '/api/kartado-audit/config'])
   app.get(path, sessions.requireUser, (_req, res) => res.json({ ok: true }));
 app.use('/auth', createAuthRouter({ execute, transaction, sessions, loginThrottle: pass, passwordThrottle: pass }));
 app.use(
@@ -285,7 +280,10 @@ try {
   assert.equal((await login('usuario@teste.local', FINAL_PASSWORD)).body.profile.must_change_password, false);
 
   // 10. Painéis por usuário: o padrão só acessa os sistemas liberados; admin acessa todos.
-  assert.equal(systemForPath('/api/data/totvs-imports'), 'totvs');
+  assert.deepEqual(userSystems({ role: 'user', allowed_systems: ['totvs'] }), ['mgi']);
+  assert.deepEqual(parseSystems(['totvs', 'mgi']), ['mgi']);
+  for (const path of ['/api/data/totvs-imports', '/api/totvs', '/api/mgi']) assert.equal(systemForPath(path), 'mgi');
+  assert.equal(systemForPath('/api/data/mgi-imports'), 'mgi');
   assert.equal(systemForPath('/api/data/pw-users/portal'), 'projectwise');
   assert.equal(systemForPath('/API/Propeller/resumo/'), 'propeller');
   assert.equal(systemForPath('/api/kartado-tickets/x'), 'kartado');
@@ -310,13 +308,13 @@ try {
   assert.deepEqual(pw.body.profile.systems, ['projectwise']);
   assert.deepEqual((await call('GET', '/auth/me', { cookie: pw.cookie })).body.profile.systems, ['projectwise']);
   assert.equal((await call('GET', '/api/data/storage', { cookie: pw.cookie })).status, 200);
-  const forbidden = await call('GET', '/api/data/totvs-imports', { cookie: pw.cookie });
+  const forbidden = await call('GET', '/api/data/mgi-imports', { cookie: pw.cookie });
   assert.equal(forbidden.status, 403);
   assert.equal(forbidden.body.code, 'SYSTEM_FORBIDDEN');
   assert.equal((await call('GET', '/api/propeller/resumo', { cookie: pw.cookie })).status, 403);
   assert.equal((await call('GET', '/api/kartado-audit/config', { cookie: pw.cookie })).status, 403);
   assert.equal((await call('GET', '/api/propeller/resumo')).status, 401, 'sem sessão continua 401');
-  for (const path of ['/api/data/storage', '/api/data/totvs-imports', '/api/propeller/resumo'])
+  for (const path of ['/api/data/storage', '/api/data/mgi-imports', '/api/propeller/resumo'])
     assert.equal((await call('GET', path, { cookie: admin2.cookie })).status, 200, `admin acessa ${path}`);
   // A troca vale na hora, sem novo login.
   const switched = await call('PATCH', '/admin-users', {
@@ -340,7 +338,7 @@ try {
     cookie: admin2.cookie,
     body: { id: pwUser.body.id, role: 'admin' },
   });
-  assert.deepEqual(promoted.body.systems, ['totvs', 'projectwise', 'kartado', 'propeller']);
+  assert.deepEqual(promoted.body.systems, ['mgi', 'projectwise', 'kartado', 'propeller']);
   // Quem já existia antes da coluna (default da migração) recebe todos; novos cadastros diretos, nenhum.
   const legacy = await execute(`select column_default from information_schema.columns
      where table_name = 'app_users' and column_name = 'allowed_systems'`);

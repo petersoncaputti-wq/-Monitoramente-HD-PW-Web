@@ -4,7 +4,7 @@
 const ORGANIZATION_FIELDS = ['Organizaçãodosolicitante', 'Organizaçãodobeneficiário'];
 const isBlank = (value) => String(value ?? '').trim() === '';
 
-export function consolidateTotvsImports(rows) {
+export function consolidateMgiImports(rows) {
   const detailed = rows.filter((row) => row.payload?.kind === 'detailed');
   if (!detailed.length) return null;
   const tickets = new Map();
@@ -35,7 +35,7 @@ export function consolidateTotvsImports(rows) {
 
 // The XLSX importer stores Abertoem as local ISO text, without a time zone.
 // Preserve its calendar date rather than converting it through the server zone.
-export function normalizeTotvsOpenedAt(value) {
+export function normalizeMgiOpenedAt(value) {
   if (typeof value !== 'string') return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})(?:T\d{2}:\d{2}:\d{2})?$/.exec(value.trim());
   if (!match) return null;
@@ -47,7 +47,7 @@ export function normalizeTotvsOpenedAt(value) {
 
 // Input is ordered by newest import first. A ticket is emitted only once, with
 // the organization taken from the most recent import where it is not blank.
-export function mapTotvsImports(rows) {
+export function mapMgiImports(rows) {
   const tickets = new Map();
   for (const row of rows) {
     const id = String(row.ticket_id ?? '').trim();
@@ -62,7 +62,7 @@ export function mapTotvsImports(rows) {
       ticket_id: id,
       description: row.description ?? '',
       requester_organization: row.requester_organization ?? '',
-      opened_at: normalizeTotvsOpenedAt(row.opened_at),
+      opened_at: normalizeMgiOpenedAt(row.opened_at),
     });
   }
   return [...tickets.values()].sort(

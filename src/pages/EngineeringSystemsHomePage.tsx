@@ -20,9 +20,9 @@ export function EngineeringSystemsHomePage({ systems }: { systems: SystemKey[] }
         ) : null}
 
         <div className="mt-7 grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-          {can('totvs') ? (
+          {can('mgi') ? (
             <Link
-              to="/totvs/chamados"
+              to="/mgi/chamados"
               className="group flex min-h-56 flex-col rounded-[26px] border border-brand-100 bg-brand-50/50 p-6 transition hover:-translate-y-1 hover:border-brand-300 hover:bg-white hover:shadow-panel focus:outline-none focus:ring-2 focus:ring-brand-300"
             >
               <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-700 text-lg font-bold text-white shadow-soft">

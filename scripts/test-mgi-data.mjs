@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createDataRouter } from '../server/routes/data.mjs';
-import {
-  normalizeTotvsOpenedAt,
-  mapTotvsImports,
-  consolidateTotvsImports,
-} from '../server/services/totvs-data.service.mjs';
+import { normalizeMgiOpenedAt, mapMgiImports, consolidateMgiImports } from '../server/services/mgi-data.service.mjs';
 
-assert.equal(normalizeTotvsOpenedAt('2026-03-14T23:59:59'), '2026-03-14');
-assert.equal(normalizeTotvsOpenedAt('2024-02-29'), '2024-02-29');
+assert.equal(normalizeMgiOpenedAt('2026-03-14T23:59:59'), '2026-03-14');
+assert.equal(normalizeMgiOpenedAt('2024-02-29'), '2024-02-29');
 for (const value of [null, '', 46000, '14/03/2026', '2026-02-29T12:00:00', '2026-13-01', 'invalid']) {
-  assert.equal(normalizeTotvsOpenedAt(value), null);
+  assert.equal(normalizeMgiOpenedAt(value), null);
 }
 const rows = [
   {
@@ -37,12 +33,12 @@ const expected = [
   },
   { ticket_id: '67890', description: 'Sem data', requester_organization: '', opened_at: null },
 ];
-assert.deepEqual(mapTotvsImports(rows), expected);
-assert.deepEqual(mapTotvsImports([]), []);
+assert.deepEqual(mapMgiImports(rows), expected);
+assert.deepEqual(mapMgiImports([]), []);
 
 // A newer import with a blank organization keeps the last non-empty one.
 assert.deepEqual(
-  mapTotvsImports([
+  mapMgiImports([
     { ticket_id: '111', description: 'Nova', requester_organization: '  ', opened_at: '2026-05-02' },
     { ticket_id: '111', description: 'Meio', requester_organization: 'Ecovias Imigrantes', opened_at: '2026-05-01' },
     { ticket_id: '111', description: 'Antiga', requester_organization: 'Mais antiga', opened_at: '2026-04-30' },
@@ -66,7 +62,7 @@ const older = {
     { 'Caso n.º': '222', Status: 'Pendente', Organizaçãodosolicitante: 'Velha', Organizaçãodobeneficiário: 'Velha' },
   ],
 };
-const consolidated = consolidateTotvsImports([
+const consolidated = consolidateMgiImports([
   { id: 2, payload: newer },
   { id: 1, payload: older },
 ]);
@@ -78,7 +74,7 @@ assert.deepEqual(consolidated.payload.tickets, [
 ]);
 // The stored payload is not mutated by the merge.
 assert.equal(newer.tickets[0].Organizaçãodosolicitante, '');
-assert.equal(consolidateTotvsImports([]), null);
+assert.equal(consolidateMgiImports([]), null);
 
 let calls = 0,
   databaseRows = rows;
@@ -108,8 +104,8 @@ app.use(
 const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
 try {
-  const url = `http://127.0.0.1:${server.address().port}/api/data/totvs-imports`;
-  const authUrl = `http://127.0.0.1:${server.address().port}/production-auth/totvs-imports`;
+  const url = `http://127.0.0.1:${server.address().port}/api/data/mgi-imports`;
+  const authUrl = `http://127.0.0.1:${server.address().port}/production-auth/mgi-imports`;
   assert.equal((await fetch(authUrl)).status, 401);
   assert.equal((await fetch(authUrl, { headers: { 'x-api-key': 'not-a-session' } })).status, 401);
   assert.equal((await fetch(url)).status, 401);
@@ -117,6 +113,10 @@ try {
   const response = await fetch(url, { headers: { Cookie: 'test-session=valid' } });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), expected);
+  const legacy = await fetch(url.replace('/mgi-imports', '/totvs-imports'), {
+    headers: { Cookie: 'test-session=valid' },
+  });
+  assert.deepEqual(await legacy.json(), expected);
   databaseRows = [];
   assert.deepEqual(await (await fetch(url, { headers: { Cookie: 'test-session=valid' } })).json(), []);
   console.log(

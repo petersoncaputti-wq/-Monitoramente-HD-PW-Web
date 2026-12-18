@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { unzipSync, zipSync, strFromU8, strToU8 } from 'fflate';
-import { parseTotvsZip } from '../server/services/totvs-import.service.mjs';
+import { parseMgiZip } from '../server/services/mgi-import.service.mjs';
 
 const oldZip = await readFile(process.argv[2]);
 const newZip = await readFile(process.argv[3]);
-const parse = (zip, period = '2026-09') => parseTotvsZip(zip, period, { totvsOnly: true });
-assert.throws(() => parseTotvsZip(newZip, '2026-09'), /Valor numérico ausente/);
+const parse = (zip, period = '2026-09') => parseMgiZip(zip, period, { mgiOnly: true });
+assert.throws(() => parseMgiZip(newZip, '2026-09'), /Valor numérico ausente/);
 assert.equal(
   parse(oldZip, '2026-08').lists.categories.reduce((sum, row) => sum + row.count, 0),
   97,
@@ -50,5 +50,5 @@ assert.equal(
 delete files[categoryName];
 assert.throws(() => parse(zipSync(files)), /Arquivo obrigatório ausente/);
 console.log(
-  'Novo ZIP aceito: 15 aberturas TOTVS. Campos alheios ignorados; quantidade TOTVS ausente rejeitada com arquivo/linha; zero preservado.',
+  'Novo ZIP aceito: 15 aberturas MGI. Campos alheios ignorados; quantidade MGI ausente rejeitada com arquivo/linha; zero preservado.',
 );

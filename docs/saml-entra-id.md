@@ -62,13 +62,14 @@ Se o Entra exigir AuthnRequests assinadas, configure `SAML_SP_PRIVATE_KEY` e `SA
 - Destinatário e confirmação bearer validados na asserção assinada.
 - `InResponseTo` obrigatório, vinculado à solicitação do mesmo fluxo.
 - Estado e vínculo com navegador de uso único, consumidos atomicamente no PostgreSQL, inclusive entre réplicas. Cookie transitório `__Host-monitoramento_saml`, `HttpOnly; Secure; SameSite=None`, com duração de 10 minutos. A sessão normal mantém seu cookie restrito.
+- Pedidos de autenticação incluem `ForceAuthn=true` para solicitar nova autenticação pelo Entra a cada novo login no painel.
 - Identificação por tenant + Object ID; somente usuários locais ativos e previamente vinculados entram. E-mail e grupos não concedem acesso nem perfil administrativo.
 - Sessão local nova, com duração máxima de oito horas ou o limite local/SessionNotOnOrAfter, prevalecendo o menor.
 - Limite de tentativas, limite de tamanho da resposta e mensagens públicas sem XML, claims ou segredos. Não habilite logs de depuração da biblioteca em produção.
 
 ## Limites e operação
 
-O logout encerra somente a sessão do painel; não encerra a sessão Microsoft nem implementa Single Logout (SLO). Uma nova entrada pode reutilizar a sessão do Entra. Acesso local continua habilitado nesta etapa de preparação; políticas de MFA do Entra não se aplicam a esse caminho local. Exigir SSO para todos é uma decisão posterior, com política de recuperação própria.
+O logout encerra somente a sessão do painel e não implementa Single Logout (SLO). Cada novo login pelo botão Microsoft envia `ForceAuthn` ao Entra para solicitar nova autenticação, mesmo que exista uma sessão Microsoft no navegador. A forma de autenticação apresentada depende das políticas e dos métodos configurados no Entra; isso não garante uma nova solicitação de senha nem substitui MFA/Acesso Condicional. O acesso local continua habilitado; políticas do Entra não se aplicam a esse caminho. Exigir SSO para todos é uma decisão posterior, com política de recuperação própria.
 
 Não há sincronização SCIM nem revogação instantânea de uma sessão local por desativação exclusiva no Entra. Desativar o usuário no painel bloqueia suas sessões nas próximas requisições. Os vínculos não são feitos automaticamente por e-mail. Uma tentativa SAML por navegador de cada vez: iniciar outra substitui o cookie transitório. O painel utiliza o Entra público (`login.microsoftonline.com`), não nuvens soberanas.
 

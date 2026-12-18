@@ -2,8 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { query } from '../db.mjs';
 import { getToken, listCompanies } from './kartado.service.mjs';
 import { ReportingDetailError } from './kartado-reporting-detail.service.mjs';
-import { createReportingMapClient } from './kartado-reporting-map.service.mjs';
+import { createDatabricksMapClient, createReportingMapClient } from './kartado-reporting-map.service.mjs';
+import * as dbx from './kartado-databricks.service.mjs';
 
+// Fonte: Databricks quando configurado (páginas de 20 mil); senão, a API REST.
 // Base do mapa de apontamentos. O Kartado leva de 3 a 5 s por página, o que torna
 // inviável carregar o histórico completo a cada abertura do mapa (a maior unidade
 // passa de 200 mil apontamentos). Esta base guarda uma cópia, só com os campos do
@@ -32,18 +34,9 @@ export function nextDailyRun(now = new Date(), hour = 4, offsetHours = -3) {
   return new Date(run);
 }
 
-/** Mesmo agrupamento de status usado nas cores e no calor de pendências do mapa. */
-export function statusGroup(status) {
-  const key = String(status || '')
-    .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .trim();
-  if (['executado', 'concluido', 'encerrado', 'finalizado'].includes(key)) return 'completed';
-  if (['em execucao', 'em andamento'].includes(key)) return 'progress';
-  if (['aberto', 'identificado', 'pendente', 'programado'].includes(key)) return 'pending';
-  return 'other';
-}
+/** Mesmo agrupamento de status usado nas cores e no calor de pendências do mapa
+ *  (regra única em reportingStatusGroup: Justificado conta como concluído, Em Análise como andamento). */
+export const statusGroup = (status) => dbx.reportingStatusGroup(status);
 
 function toRow(item) {
   const km = item.km === null || item.km === undefined || item.km === '' ? null : Number(item.km);
@@ -408,14 +401,15 @@ export async function collectCompany({
 
 export function createMapWorker({
   repository = createMapRepository(),
-  client = createReportingMapClient(),
+  client = dbx.databricksConfigured() ? createDatabricksMapClient() : createReportingMapClient(),
   companies = async () => {
+    if (dbx.databricksConfigured()) return dbx.listCompanies();
     const { token } = await getToken(process.env.KARTADO_USERNAME, process.env.KARTADO_PASSWORD);
     return listCompanies(token);
   },
   enabled = () =>
     process.env.KARTADO_MAP_SNAPSHOTS !== 'false' &&
-    Boolean(process.env.KARTADO_USERNAME && process.env.KARTADO_PASSWORD),
+    (dbx.databricksConfigured() || Boolean(process.env.KARTADO_USERNAME && process.env.KARTADO_PASSWORD)),
   log = console.error,
   now = () => Date.now(),
 } = {}) {
@@ -440,6 +434,14 @@ export function createMapWorker({
       warned = false;
       if (!run) return false;
       const name = run.company_name || run.company_uuid;
+      // Unidade sem credencial do Databricks: mantém a base anterior até a credencial chegar.
+      if (dbx.databricksConfigured() && !dbx.hasCredential(run.company_uuid)) {
+        await repository.finish(
+          { ...run, pages_done_ok: false },
+          { complete: false, error: 'Unidade ainda sem credencial do Databricks. A base anterior foi preservada.' },
+        );
+        return true;
+      }
       let result;
       try {
         result = await collectCompany({ run, repository, client, maxPages: SLICE_PAGES });

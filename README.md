@@ -42,9 +42,9 @@ dados no Azure Database for PostgreSQL, publicado no Azure App Service.
 Para o `git blame` ignorar commits só de formatação, rode uma vez:
 `git config blame.ignoreRevsFile .git-blame-ignore-revs` (o GitHub já faz isso sozinho).
 
-Os testes `test-totvs*.mjs` que exigem exportações reais do TOTVS são ignorados
+Os testes `test-mgi*.mjs` que exigem exportações reais do MGI são ignorados
 pelo `npm test`; rode-os manualmente passando o arquivo, por exemplo
-`node scripts/test-totvs.mjs caminho/do/arquivo.zip`.
+`node scripts/test-mgi.mjs caminho/do/arquivo.zip`.
 
 ### Deploy
 
