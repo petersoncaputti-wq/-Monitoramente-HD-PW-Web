@@ -1,4 +1,5 @@
 import { clientIpKeyGenerator } from '../rate-limit-ip.mjs';
+import { createBoundedCache } from '../services/bounded-cache.mjs';
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { requireUser } from '../auth.mjs';
@@ -19,6 +20,22 @@ export function createReportingMapRouter({
   worker = mapWorker,
 } = {}) {
   const router = Router();
+  // Cada coleta publicada muda a chave, inclusive nas outras instâncias do App Service.
+  const summaries = createBoundedCache({ max: 8, ttlMs: 60000 });
+  async function readSummary(filters, sync) {
+    if (!sync?.last_success_at) return repository.summary(filters);
+    const key = JSON.stringify([filters, sync.last_success_at]);
+    const hit = summaries.get(key);
+    if (hit) return hit.value;
+    const pending = repository.summary(filters);
+    const entry = summaries.set(key, pending);
+    try {
+      return await pending;
+    } catch (error) {
+      if (summaries.get(key) === entry) summaries.delete(key);
+      throw error;
+    }
+  }
   router.use(authenticate);
   router.use(
     rateLimit({
@@ -46,7 +63,8 @@ export function createReportingMapRouter({
     handle(async (req) => {
       const filters = mapFilters(req.query);
       await repository.ensure(filters.company);
-      const [sync, summary] = await Promise.all([repository.sync(filters.company), repository.summary(filters)]);
+      const sync = await repository.sync(filters.company);
+      const summary = await readSummary(filters, sync);
       // Unidade ainda sem base: passa à frente da fila e a coleta começa na próxima etapa.
       if (!sync?.last_success_at) {
         await repository.prioritize(filters.company);

@@ -191,14 +191,12 @@ export function createPersistentInventory({
       if (!target || !enabled()) return client.request(kind, query, assetUuid);
       let row;
       try {
-        await repository.register(target);
-        // Uma unidade consultada fica preparada também para o cruzamento padrão.
+        const targets = [target];
         if (kind === 'resumo') {
           for (const dimension of ['classe', 'rodovia'])
-            await repository.register(
-              snapshotTarget('cruzamento', { concessao: target.params.concessao, dimensao: dimension }),
-            );
+            targets.push(snapshotTarget('cruzamento', { concessao: target.params.concessao, dimensao: dimension }));
         }
+        await Promise.all(targets.map((item) => repository.register(item)));
         if (query.refresh === '1') await repository.refresh(target.params.concessao);
         row = await repository.get(target.key);
       } catch {

@@ -248,6 +248,23 @@ function Pagination({
   );
 }
 
+function NearViewport({ children }: { children: ReactNode }) {
+  const marker = useRef<HTMLDivElement>(null);
+  const [ready, setReady] = useState(() => typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (ready || !marker.current) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) setReady(true);
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(marker.current);
+    return () => observer.disconnect();
+  }, [ready]);
+  return ready ? <>{children}</> : <div ref={marker} className="min-h-64" aria-hidden="true" />;
+}
+
 function AlertDetails({
   alert,
   users,
@@ -310,24 +327,28 @@ function AlertDetails({
   const isUserAlert = alert.id.startsWith('users-');
   const hasDetails = isUserAlert ? affectedUsers.length > 0 : affectedReportings.length > 0;
   const term = search.trim().toLocaleLowerCase('pt-BR');
-  const filteredUsers = affectedUsers.filter(
-    (user) =>
-      !term ||
-      [user.fullName, user.username, user.email, user.expirationDate].some((value) =>
-        String(value || '')
-          .toLocaleLowerCase('pt-BR')
-          .includes(term),
-      ),
-  );
-  const filteredReportings = affectedReportings.filter(
-    (item) =>
-      !term ||
-      [item.number, item.roadName, item.km, item.occurrenceType, item.status, item.foundAt].some((value) =>
-        String(value || '')
-          .toLocaleLowerCase('pt-BR')
-          .includes(term),
-      ),
-  );
+  const filteredUsers = !term
+    ? affectedUsers
+    : affectedUsers.filter(
+        (user) =>
+          !term ||
+          [user.fullName, user.username, user.email, user.expirationDate].some((value) =>
+            String(value || '')
+              .toLocaleLowerCase('pt-BR')
+              .includes(term),
+          ),
+      );
+  const filteredReportings = !term
+    ? affectedReportings
+    : affectedReportings.filter(
+        (item) =>
+          !term ||
+          [item.number, item.roadName, item.km, item.occurrenceType, item.status, item.foundAt].some((value) =>
+            String(value || '')
+              .toLocaleLowerCase('pt-BR')
+              .includes(term),
+          ),
+      );
   const records = isUserAlert ? filteredUsers : filteredReportings;
   const visible = records.slice((page - 1) * pageSize, page * pageSize);
 
@@ -777,9 +798,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
   const [reportingsError, setReportingsError] = useState('');
   const [usersPage, setUsersPage] = useState(1);
   const [usersPageSize, setUsersPageSize] = useState(20);
-  const [healthLoading, setHealthLoading] = useState(false);
-  const [healthCompleted, setHealthCompleted] = useState(0);
-  const [healthConcessions, setHealthConcessions] = useState<Record<string, KartadoConcessionDashboard>>({});
+
   const [error, setError] = useState('');
 
   // Só a carga mais recente atualiza a tela: o StrictMode (dev) e um "Atualizar" no meio
@@ -800,7 +819,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     setConcessions({});
     setFailedCompanies({});
     setDetailedCompanies(new Set());
-    setHealthConcessions({});
+
     setCompletedCount(0);
     try {
       const nextCompanies = await loadKartadoCompanies();
@@ -812,7 +831,10 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
         nextCompanies.map(async (company) => {
           const uuid = company.uuid || company.id || '';
           try {
-            const concession = await loadKartadoConcession(company, { summaryOnly: true, force });
+            const concession =
+              area === 'health'
+                ? await loadKartadoHealth(company, { force })
+                : await loadKartadoConcession(company, { summaryOnly: true, force });
             if (current()) setConcessions((previous) => ({ ...previous, [uuid]: concession }));
           } catch (reason) {
             const message = reason instanceof Error ? reason.message : 'Unidade indisponível.';
@@ -831,7 +853,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
 
   useEffect(() => {
     void refresh();
-  }, []);
+  }, [area]);
 
   const selected = useMemo<KartadoConcessionDashboard | null>(
     () => (filteredConcession?.company.uuid === selectedUuid ? filteredConcession : concessions[selectedUuid] || null),
@@ -919,48 +941,6 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     }
   }
 
-  // Trava síncrona: o estado healthLoading só muda no próximo render, e o StrictMode
-  // chamaria duas vezes (contador "12 de 6").
-  const healthInFlight = useRef(false);
-
-  async function openHealthArea() {
-    if (healthLoading || healthInFlight.current || !companies.length) return;
-    const pending = companies.filter((company) => !healthConcessions[company.uuid || company.id || '']);
-    setHealthCompleted(companies.length - pending.length);
-    if (!pending.length) return;
-
-    healthInFlight.current = true;
-    setHealthLoading(true);
-    await Promise.allSettled(
-      pending.map(async (company) => {
-        const uuid = company.uuid || company.id || '';
-        try {
-          const concession = await loadKartadoHealth(company);
-          setHealthConcessions((current) => ({ ...current, [uuid]: concession }));
-          setFailedCompanies((current) => {
-            const next = { ...current };
-            delete next[uuid];
-            return next;
-          });
-        } catch (reason) {
-          const message = reason instanceof Error ? reason.message : 'Dados de saúde indisponíveis.';
-          setFailedCompanies((current) => ({ ...current, [uuid]: message }));
-        } finally {
-          setHealthCompleted((current) => current + 1);
-        }
-      }),
-    );
-    healthInFlight.current = false;
-    setHealthLoading(false);
-  }
-
-  useEffect(() => {
-    if (area === 'health' && companies.length) void openHealthArea();
-    // Carrega ao entrar na aba de saúde ou quando a lista de unidades chega.
-    // Incluir a função (recriada a cada renderização) recarregaria sem parar.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [area, companies.length]);
-
   const users = useMemo(() => {
     const source = remoteUsers ?? selected?.users.users ?? [];
     const term = search.trim().toLocaleLowerCase('pt-BR');
@@ -990,6 +970,11 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
 
   async function searchRemote() {
     if (!selected || !search.trim()) return;
+    // A consulta de atividade já traz todos os nomes da unidade.
+    if (selected.databricks && selected.users.users.length) {
+      setUsersPage(1);
+      return;
+    }
     setSearching(true);
     setError('');
     try {
@@ -1111,11 +1096,9 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
 
       {area === 'health' ? (
         <KartadoHealthPanel
-          units={companies
-            .map((company) => healthConcessions[company.uuid || company.id || ''])
-            .filter((unit): unit is KartadoConcessionDashboard => Boolean(unit))}
-          loading={healthLoading}
-          completed={healthCompleted}
+          units={loadedConcessions}
+          loading={loading}
+          completed={completedCount}
           total={companies.length}
         />
       ) : null}
@@ -1394,8 +1377,12 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
               />
               {fromDatabricks ? (
                 <>
-                  <KartadoUnitRdo key={`rdo-${selectedUuid}`} company={selectedUuid} />
-                  <KartadoUnitContracts key={`contratos-${selectedUuid}`} company={selectedUuid} />
+                  <NearViewport key={`rdo-${selectedUuid}`}>
+                    <KartadoUnitRdo company={selectedUuid} />
+                  </NearViewport>
+                  <NearViewport key={`contratos-${selectedUuid}`}>
+                    <KartadoUnitContracts company={selectedUuid} />
+                  </NearViewport>
                 </>
               ) : null}
               <div className="grid gap-5 xl:grid-cols-2">
@@ -1514,7 +1501,12 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
           ) : null}
 
           {tab === 'reportings' ? (
-            <KartadoUnitReportings key={selectedUuid} company={selectedUuid} name={selected.company.name} />
+            <KartadoUnitReportings
+              paged={selected.pagedReportings}
+              key={selectedUuid}
+              company={selectedUuid}
+              name={selected.company.name}
+            />
           ) : null}
           {tab === 'inventory' ? (
             <KartadoUnitReportings
@@ -1522,6 +1514,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
               company={selectedUuid}
               name={selected.company.name}
               kind="inventory"
+              paged={selected.pagedReportings}
             />
           ) : null}
           {tab === 'assets' ? (

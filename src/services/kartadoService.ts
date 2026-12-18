@@ -47,6 +47,7 @@ export interface KartadoAlert {
 
 export interface KartadoConcessionDashboard {
   databricks?: boolean;
+  pagedReportings?: boolean;
   company: KartadoCompany;
   alerts?: KartadoAlert[];
   summary: Record<string, number | string | null>;

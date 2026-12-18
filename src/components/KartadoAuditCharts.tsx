@@ -3,6 +3,7 @@ import type { AuditItem } from '@/services/kartadoAuditService';
 import { monthlyTrend } from '@/utils/kartadoTrends';
 import { KartadoTrendBars } from './KartadoTrendBars';
 
+export type AuditBuckets = Record<'status' | 'nature' | 'classes' | 'road' | 'section', Bucket[]>;
 type Bucket = { label: string; count: number };
 const number = (value: number) => value.toLocaleString('pt-BR');
 function group(items: AuditItem[], field: 'status' | 'natureza' | 'classe' | 'rodovia' | 'trecho'): Bucket[] {
@@ -72,6 +73,7 @@ export function KartadoAuditCharts({
   sectionAvailable,
   sectionLabel = 'trecho',
   showMonthly = true,
+  aggregate,
 }: {
   items: AuditItem[];
   partial: boolean;
@@ -79,8 +81,14 @@ export function KartadoAuditCharts({
   sectionLabel?: string;
   /** Na unidade, a evolução mensal dos apontamentos fica na Visão geral. */
   showMonthly?: boolean;
+  aggregate?: { total: number; buckets: AuditBuckets; months: import('@/utils/kartadoTrends').TrendRow[] };
 }) {
+  const total = aggregate?.total ?? items.length;
   const data = useMemo(() => {
+    if (aggregate) {
+      const { points: monthly, undated } = monthlyTrend(aggregate.months);
+      return { ...aggregate.buckets, monthly, undated };
+    }
     const { points: monthly, undated } = monthlyTrend(items);
     return {
       status: group(items, 'status'),
@@ -91,7 +99,7 @@ export function KartadoAuditCharts({
       monthly,
       undated,
     };
-  }, [items]);
+  }, [items, aggregate]);
   return (
     <section aria-label="Gráficos dos apontamentos" className="space-y-4">
       <div>
@@ -99,13 +107,13 @@ export function KartadoAuditCharts({
           Análise dos apontamentos{partial ? ' · resultado parcial' : ''}
         </h4>
         <p className="mt-1 text-sm text-surface-600">
-          {number(items.length)} registros após os filtros.{' '}
+          {number(total)} registros após os filtros.{' '}
           {partial
             ? 'A consulta ainda está incompleta; os gráficos consideram somente os registros recebidos.'
             : 'Os gráficos acompanham os filtros acima.'}
         </p>
       </div>
-      {!items.length ? (
+      {!total ? (
         <p className="rounded-2xl border border-brand-100 p-6 text-sm text-surface-600">
           Sem registros para exibir nos gráficos.
         </p>
@@ -129,7 +137,7 @@ export function KartadoAuditCharts({
                         return `conic-gradient(${data.section
                           .map((bucket) => {
                             const start = offset;
-                            offset += (bucket.count / items.length) * 100;
+                            offset += (bucket.count / total) * 100;
                             const color =
                               bucket.label === 'Norte' ? '#3b82f6' : bucket.label === 'Sul' ? '#38bdf8' : '#94a3b8';
                             return `${color} ${start}% ${offset}%`;
@@ -145,24 +153,19 @@ export function KartadoAuditCharts({
                           className={`mr-2 inline-block h-3 w-3 rounded-full ${bucket.label === 'Norte' ? 'bg-blue-500' : bucket.label === 'Sul' ? 'bg-sky-400' : 'bg-slate-400'}`}
                         />
                         {bucket.label}: <strong>{number(bucket.count)}</strong> ·{' '}
-                        {((bucket.count / items.length) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%
+                        {((bucket.count / total) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%
                       </li>
                     ))}
                   </ul>
                 </div>
               </section>
             ) : null}
-            <Distribution title="Principais naturezas" buckets={data.nature} total={items.length} color="bg-blue-500" />
-            <Distribution title="Por classe" buckets={data.classes} total={items.length} color="bg-sky-500" />
-            <Distribution title="Por status" buckets={data.status} total={items.length} color="bg-brand-600" />
-            <Distribution title="Por rodovia" buckets={data.road} total={items.length} color="bg-sky-600" />
+            <Distribution title="Principais naturezas" buckets={data.nature} total={total} color="bg-blue-500" />
+            <Distribution title="Por classe" buckets={data.classes} total={total} color="bg-sky-500" />
+            <Distribution title="Por status" buckets={data.status} total={total} color="bg-brand-600" />
+            <Distribution title="Por rodovia" buckets={data.road} total={total} color="bg-sky-600" />
             {sectionAvailable ? (
-              <Distribution
-                title={`Por ${sectionLabel}`}
-                buckets={data.section}
-                total={items.length}
-                color="bg-emerald-700"
-              />
+              <Distribution title={`Por ${sectionLabel}`} buckets={data.section} total={total} color="bg-emerald-700" />
             ) : null}
           </div>
           {showMonthly ? (

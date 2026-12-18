@@ -552,18 +552,31 @@ function verifiedSession(cred) {
   return cached && cached.expiresAt > Date.now() + 300000 ? cached.pending : withSlot(() => sessionFor(cred));
 }
 const cacheTtl = Number(process.env.KARTADO_CACHE_TTL_MS || 600_000);
+async function unitNamespaces(companyUuid) {
+  const session = await verifiedSession(credentialFor(companyUuid));
+  let namespaces = unitCaches.get(session);
+  if (!namespaces) {
+    namespaces = new Map();
+    unitCaches.set(session, namespaces);
+  }
+  return namespaces;
+}
+
+export async function clearReportingPages(companyUuid) {
+  (await unitNamespaces(companyUuid)).delete('reportings');
+}
+
 export async function cachedUnit(
   companyUuid,
   key,
   load,
-  { force = false, ttl = cacheTtl, complete = () => true } = {},
+  { force = false, ttl = cacheTtl, complete = () => true, namespace = 'dashboard' } = {},
 ) {
-  const cred = credentialFor(companyUuid);
-  const session = await verifiedSession(cred);
-  let state = unitCaches.get(session);
+  const namespaces = await unitNamespaces(companyUuid);
+  let state = namespaces.get(namespace);
   if (!state) {
     state = { cache: createBoundedCache({ max: 24, ttlMs: cacheTtl }), pending: new Map() };
-    unitCaches.set(session, state);
+    namespaces.set(namespace, state);
   }
   if (force) state.cache.delete(key);
   if (state.pending.has(key)) return state.pending.get(key);
@@ -651,7 +664,22 @@ export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, f
  * buildConcessaoDashboard: { users, reportings, inventory, job, firm, reportingsMes, photos15d }.
  * Contagens: apontamentos = monitoração ('90'); "uso" = todas as naturezas.
  */
-async function loadDashboardCore(companyUuid, sampleSize) {
+export async function loadHealthDashboard(companyUuid, { force = false } = {}) {
+  return cachedUnit(
+    companyUuid,
+    'health:' + brtDay(),
+    async () => {
+      const [base, job, photos15d] = await Promise.all([
+        loadDashboardCore(companyUuid, 100, true),
+        listJobProgress(null, companyUuid),
+        listPhotosForCompany(null, companyUuid, { countsOnly: true }),
+      ]);
+      return { ...base, job, photos15d };
+    },
+    { force, complete: (d) => !d.job?.error && !d.photos15d.error && d.reportings.statusCounts !== null },
+  );
+}
+async function loadDashboardCore(companyUuid, sampleSize, healthOnly = false) {
   const t0 = Date.now();
   const monthStart = `${brtDay().slice(0, 7)}-01`;
   const local = LOCAL('found_at_reportings');
@@ -674,7 +702,7 @@ async function loadDashboardCore(companyUuid, sampleSize) {
     query(companyUuid, countsSql, { mes: monthStart }),
     query(companyUuid, statusSql).catch(fail('Status')),
     sampleRows(companyUuid, `WHERE occurrence_kind_occurrence = '90'`, {}, sampleSize),
-    listUsers(null, companyUuid).catch(fail('Users')),
+    healthOnly ? null : listUsers(null, companyUuid).catch(fail('Users')),
   ]);
   const c = counts[0] || {};
   const days = parseArray(c.dias);
@@ -906,7 +934,7 @@ export async function listJobRows(companyUuid) {
 }
 
 // ── Fotos (últimos N dias) ───────────────────────────────────────────────────
-export async function listPhotosForCompany(_token, companyUuid, { foundAtAfter = '' } = {}) {
+export async function listPhotosForCompany(_token, companyUuid, { foundAtAfter = '', countsOnly = false } = {}) {
   const t0 = Date.now();
   try {
     const params = { after: isDay(foundAtAfter) ? foundAtAfter : brtDay(15) };
@@ -918,12 +946,14 @@ export async function listPhotosForCompany(_token, companyUuid, { foundAtAfter =
          FROM ${T}.silver.imagens WHERE ${window}`,
         params,
       ),
-      query(
-        companyUuid,
-        `SELECT uuid, reporting_id, link, description, datetime FROM ${T}.silver.imagens
+      countsOnly
+        ? []
+        : query(
+            companyUuid,
+            `SELECT uuid, reporting_id, link, description, datetime FROM ${T}.silver.imagens
          WHERE ${window} ORDER BY datetime DESC LIMIT 100`,
-        params,
-      ),
+            params,
+          ),
     ]);
     const list = photos.map((p) => ({
       id: p.uuid,

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { ecoAgenda, type EcoData } from '@/types/kartadoEco';
 import './KartadoEcoPage.css';
 import { EcoBar, EcoGroupCharts, EcoAttendanceChart, EcoMilestoneTimeline } from './KartadoEcoCharts';
@@ -74,38 +74,71 @@ function EcoView({ data }: { data: EcoData }) {
     { id: 'group', label: 'Visão do grupo' },
     ...data.Unidades.map((item) => ({ id: item.Unidade, label: item.Unidade.replace(/^Ecovias /, '') })),
   ];
-  const agenda = ecoAgenda(data);
-  const groupAgenda = agenda
-    .filter(
-      (item) =>
-        item.scheduled &&
-        data.Unidades.some((unit) => unit.Unidade === item.Unidade && item.Data >= unit.DataReferencia),
-    )
-    .sort((a, b) => a.Data.localeCompare(b.Data) || a.Unidade.localeCompare(b.Unidade));
-  const objectives = data.Objetivos.filter((item) => item.Unidade === unitName);
-  const meetings = data.Reunioes.filter((item) => item.Unidade === unitName).sort((a, b) =>
-    a.Data.localeCompare(b.Data),
-  );
-  const people = data.Pessoas.filter((item) => item.Unidade === unitName);
-  const pending = objectives.filter((item) => item.Cumprimento < 1);
-  const blocked = pending.filter(stopped);
-  const expired = pending.filter(
-    (item) => overdue(item, unit.DataReferencia) || normalize(item.Situacao) === 'prazo vencido',
-  );
-  const eligible = meetings.filter((item) => item.Status === 'Realizada' && item.EntraNaMediaDePresenca === 'Sim');
-  const measured = eligible.filter(
-    (item) => item.Convocados !== null && item.Convocados > 0 && item.Presentes !== null,
-  );
-  const calculatedPresence = measured.length
-    ? measured.reduce((sum, item) => sum + item.Presentes! / item.Convocados!, 0) / measured.length
-    : null;
-  const upcoming = groupAgenda.filter((item) => item.Unidade === unitName);
-  const history = meetings.filter(
-    (item) => item.Tipo !== 'Marco' && (item.Status !== 'Agendada' || item.Data < unit.DataReferencia),
-  );
-  const pastMilestones = agenda.filter(
-    (item) => item.Unidade === unitName && item.kind === 'Marco' && !upcoming.includes(item),
-  );
+  const { agenda, groupAgenda } = useMemo(() => {
+    const agenda = ecoAgenda(data);
+    const groupAgenda = agenda
+      .filter(
+        (item) =>
+          item.scheduled &&
+          data.Unidades.some((unit) => unit.Unidade === item.Unidade && item.Data >= unit.DataReferencia),
+      )
+      .sort((a, b) => a.Data.localeCompare(b.Data) || a.Unidade.localeCompare(b.Unidade));
+    return { agenda, groupAgenda };
+  }, [data]);
+  const {
+    objectives,
+    meetings,
+    people,
+    pending,
+    blocked,
+    expired,
+    eligible,
+    measured,
+    calculatedPresence,
+    upcoming,
+    history,
+    pastMilestones,
+  } = useMemo(() => {
+    const objectives = data.Objetivos.filter((item) => item.Unidade === unitName);
+    const meetings = data.Reunioes.filter((item) => item.Unidade === unitName).sort((a, b) =>
+      a.Data.localeCompare(b.Data),
+    );
+    const people = data.Pessoas.filter((item) => item.Unidade === unitName);
+    const pending = objectives.filter((item) => item.Cumprimento < 1);
+    const blocked = pending.filter(stopped);
+    const expired = pending.filter(
+      (item) => overdue(item, unit.DataReferencia) || normalize(item.Situacao) === 'prazo vencido',
+    );
+    const eligible = meetings.filter((item) => item.Status === 'Realizada' && item.EntraNaMediaDePresenca === 'Sim');
+    const measured = eligible.filter(
+      (item) => item.Convocados !== null && item.Convocados > 0 && item.Presentes !== null,
+    );
+    const calculatedPresence = measured.length
+      ? measured.reduce((sum, item) => sum + item.Presentes! / item.Convocados!, 0) / measured.length
+      : null;
+    const upcoming = groupAgenda.filter((item) => item.Unidade === unitName);
+    const history = meetings.filter(
+      (item) => item.Tipo !== 'Marco' && (item.Status !== 'Agendada' || item.Data < unit.DataReferencia),
+    );
+    const scheduled = new Set(upcoming);
+    const pastMilestones = agenda.filter(
+      (item) => item.Unidade === unitName && item.kind === 'Marco' && !scheduled.has(item),
+    );
+    return {
+      objectives,
+      meetings,
+      people,
+      pending,
+      blocked,
+      expired,
+      eligible,
+      measured,
+      calculatedPresence,
+      upcoming,
+      history,
+      pastMilestones,
+    };
+  }, [data, unitName, unit, agenda, groupAgenda]);
   const visible =
     filter === 'all' ? objectives : filter === 'stopped' ? blocked : filter === 'overdue' ? expired : pending;
   const filters = [

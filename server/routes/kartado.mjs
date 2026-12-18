@@ -29,6 +29,7 @@ import {
   buildReportingMetrics,
 } from '../services/kartado-analytics.service.mjs';
 import { createBoundedCache } from '../services/bounded-cache.mjs';
+import { browseReportings } from '../services/kartado-reporting-browser.mjs';
 import * as dbx from '../services/kartado-databricks.service.mjs';
 
 export const kartadoRouter = Router();
@@ -291,7 +292,7 @@ const healthInFlight = new Map();
 
 async function loadHealthDashboard(company, credentials, force = false) {
   if (credentials.databricks) {
-    const d = await dbx.loadCompanyDashboard(company.uuid, { force });
+    const d = await dbx.loadHealthDashboard(company.uuid, { force });
     return buildConcessaoDashboard(
       company,
       { users: [], totalCount: 0 },
@@ -439,6 +440,7 @@ kartadoRouter.post('/dashboard', async (req, res) => {
         d.photos15d,
       );
       dash.databricks = true;
+      dash.pagedReportings = process.env.KARTADO_PAGED_REPORTINGS !== 'false';
       if (cardsOnly) dash.summary.saudeScore = null;
       const payload = {
         success: true,
@@ -862,6 +864,19 @@ function databricksOnly(req, res) {
   }
   return companyUuid.toLowerCase();
 }
+
+kartadoRouter.post('/reportings/query', async (req, res) => {
+  const company = databricksOnly(req, res);
+  if (!company) return;
+  if (process.env.KARTADO_PAGED_REPORTINGS === 'false')
+    return res.status(404).json({ error: 'Atualize o painel para consultar os apontamentos.' });
+  try {
+    const result = await browseReportings(company, req.body);
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    sendKartadoError(res, error, 'reportings/query');
+  }
+});
 
 kartadoRouter.post('/trends', async (req, res) => {
   const companyUuid = databricksOnly(req, res);

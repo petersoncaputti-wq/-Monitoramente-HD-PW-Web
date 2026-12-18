@@ -297,6 +297,12 @@ try {
   assert.equal(body.success, true);
   assert.equal(body.coleta.estado, 'ociosa');
   assert.deepEqual(body.cells, [[-20, -43, 1, 0]]);
+  const summaryCalls = () => routeCalls.filter(([kind]) => kind === 'summary').length;
+  await fetch(summaryUrl, auth);
+  assert.equal(summaryCalls(), 1);
+  sync.last_success_at = new Date(sync.last_success_at.getTime() + 1000);
+  await fetch(summaryUrl, auth);
+  assert.equal(summaryCalls(), 2);
   assert.equal(ticks, 0); // base já coletada: não antecipa a coleta
   assert.equal((await fetch(`${base}/resumo?company=x`, auth)).status, 400);
   assert.equal((await fetch(`${summaryUrl}&from=2026-10-01`, auth)).status, 400);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useEffect, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { Link, useSearchParams } from 'react-router-dom';
 import { KartadoTicketsIndicators } from '@/components/KartadoTicketsIndicators';
@@ -142,38 +142,52 @@ export function KartadoTicketsPage({ unit }: { unit?: KartadoCompany }) {
     );
   }, [linkedTicketId, loading, rows, setSearchParams]);
   useEffect(() => setPage(1), [search, unitId, status, from, to, indicator]);
-  const scoped = rows.filter(
-    (row) =>
-      (!unitId || row.unit_id === unitId) &&
-      (!status || row.status === status) &&
-      (!from || new Date(row.opened_at) >= new Date(`${from}T00:00:00`)) &&
-      (!to || new Date(row.opened_at) <= new Date(`${to}T23:59:59.999`)) &&
-      (!search ||
-        [
-          row.case_number,
-          row.kartado_case_number || '',
-          row.subject,
-          row.requester,
-          row.responsible,
-          row.description,
-          row.unit_name,
-        ].some((value) => value.toLocaleLowerCase('pt-BR').includes(search.toLocaleLowerCase('pt-BR')))),
-  );
-  const filtered = scoped.filter(
-    (row) =>
-      !indicator ||
-      (indicator === 'closed'
-        ? row.status === 'Encerrado'
-        : indicator === 'pending'
-          ? row.status !== 'Encerrado'
-          : indicator === 'escalated'
-            ? Boolean(row.kartado_case_number?.trim())
-            : Boolean(row.kartado_case_number?.trim()) && row.status !== 'Encerrado'),
+  const scoped = useMemo(() => {
+    const term = search.toLocaleLowerCase('pt-BR');
+    const start = from ? new Date(`${from}T00:00:00`) : null;
+    const end = to ? new Date(`${to}T23:59:59.999`) : null;
+    return rows.filter(
+      (row) =>
+        (!unitId || row.unit_id === unitId) &&
+        (!status || row.status === status) &&
+        (!start || new Date(row.opened_at) >= start) &&
+        (!end || new Date(row.opened_at) <= end) &&
+        (!search ||
+          [
+            row.case_number,
+            row.kartado_case_number || '',
+            row.subject,
+            row.requester,
+            row.responsible,
+            row.description,
+            row.unit_name,
+          ].some((value) => value.toLocaleLowerCase('pt-BR').includes(term))),
+    );
+  }, [rows, unitId, status, from, to, search]);
+  const filtered = useMemo(
+    () =>
+      !indicator
+        ? scoped
+        : scoped.filter(
+            (row) =>
+              !indicator ||
+              (indicator === 'closed'
+                ? row.status === 'Encerrado'
+                : indicator === 'pending'
+                  ? row.status !== 'Encerrado'
+                  : indicator === 'escalated'
+                    ? Boolean(row.kartado_case_number?.trim())
+                    : Boolean(row.kartado_case_number?.trim()) && row.status !== 'Encerrado'),
+          ),
+    [scoped, indicator],
   );
   const totalPages = Math.max(1, Math.ceil(filtered.length / 20)),
     visiblePage = Math.min(page, totalPages);
-  const unitOptions = new Map(rows.map((row) => [row.unit_id, row.unit_name]));
-  companies.forEach((company) => unitOptions.set(company.uuid || company.id || '', company.name));
+  const unitOptions = useMemo(() => {
+    const options = new Map(rows.map((row) => [row.unit_id, row.unit_name]));
+    companies.forEach((company) => options.set(company.uuid || company.id || '', company.name));
+    return options;
+  }, [rows, companies]);
   const change = (key: keyof Ticket, value: string) =>
     setDraft((current) => ({
       ...current,

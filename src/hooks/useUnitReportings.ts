@@ -6,7 +6,7 @@ import { loadUnitReportings, loadUnitReportingPage } from '@/services/kartadoUni
 // delas reutiliza apenas consultas concluídas, por cinco minutos.
 const cache = new Map<string, { items: AuditItem[]; total: number; at: number }>();
 
-export function useUnitReportings(company: string, kind: 'reportings' | 'inventory' = 'reportings') {
+export function useUnitReportings(company: string, kind: 'reportings' | 'inventory' = 'reportings', enabled = true) {
   const cacheKey = `${company}:${kind}`;
   const [items, setItems] = useState<AuditItem[]>([]);
   const [total, setTotal] = useState(0);
@@ -16,6 +16,7 @@ export function useUnitReportings(company: string, kind: 'reportings' | 'invento
   const [reload, setReload] = useState(0);
   const [updated, setUpdated] = useState(0);
   useEffect(() => {
+    if (!enabled) return;
     const controller = new AbortController();
     const saved = cache.get(cacheKey);
     if (!reload && saved && Date.now() - saved.at < 300_000) {
@@ -63,7 +64,7 @@ export function useUnitReportings(company: string, kind: 'reportings' | 'invento
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [company, kind, cacheKey, reload]);
+  }, [company, kind, cacheKey, reload, enabled]);
   return {
     items,
     total,
