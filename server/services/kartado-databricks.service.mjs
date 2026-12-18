@@ -624,7 +624,10 @@ export async function reportingTrends(companyUuid) {
   return { items, total };
 }
 
-export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, force = false, sampleSize = 100 } = {}) {
+export async function loadCompanyDashboard(
+  companyUuid,
+  { summaryOnly = false, overviewOnly = false, force = false, sampleSize = 100 } = {},
+) {
   const day = brtDay();
   if (force) {
     // Atualizar dados também invalida as abas da unidade, inclusive coletas antigas em andamento.
@@ -638,6 +641,25 @@ export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, f
     { complete: (d) => !d.users.error && d.reportings.statusCounts !== null },
   );
   if (summaryOnly) return core;
+  if (overviewOnly) {
+    // O resumo dos cartões já contém a contagem de ativos e as séries de uso.
+    const [base, extra] = await Promise.all([
+      core,
+      cachedUnit(
+        companyUuid,
+        'overview:' + day,
+        async () => {
+          const [job, photos15d] = await Promise.all([
+            listJobProgress(null, companyUuid),
+            listPhotosForCompany(null, companyUuid, { countsOnly: true }),
+          ]);
+          return { job, photos15d };
+        },
+        { complete: (d) => !d.job?.error && !d.photos15d.error },
+      ),
+    ]);
+    return { ...base, ...extra, inventory: { totalCount: base.assetCount } };
+  }
   const [base, extras] = await Promise.all([
     core,
     cachedUnit(
@@ -664,7 +686,44 @@ export async function loadCompanyDashboard(companyUuid, { summaryOnly = false, f
  * buildConcessaoDashboard: { users, reportings, inventory, job, firm, reportingsMes, photos15d }.
  * Contagens: apontamentos = monitoração ('90'); "uso" = todas as naturezas.
  */
-export async function loadHealthDashboard(companyUuid, { force = false } = {}) {
+// Uma única consulta por unidade. Apenas a linha do total de programações
+// recebe os agregados, mesmo quando não há programação ativa no mês.
+async function healthMetrics(companyUuid, day) {
+  const t0 = Date.now();
+  const monthStart = day.slice(0, 7) + '-01';
+  const rows = await query(
+    companyUuid,
+    `
+    WITH health_usage AS (${dashboardCountsSql()}),
+    health_photos AS (
+      SELECT COUNT(*) AS fotos, COUNT(DISTINCT reporting_id) AS com_foto
+      FROM ${T}.silver.imagens WHERE ${LOCAL('datetime')} >= CAST(:after AS DATE)
+    ), jobs AS (${jobRowsSql()})
+    SELECT j.*, m.* FROM jobs j
+    LEFT JOIN (SELECT u.*, p.* FROM health_usage u CROSS JOIN health_photos p) m
+    ON j.total IS NOT NULL`,
+    { mes: monthStart, after: brtDay(15) },
+  );
+  const totals = rows.find((r) => r.total != null);
+  if (totals?.todos == null || totals.fotos == null || totals.com_foto == null || totals.dias == null)
+    throw Error('Resumo de saúde incompleto');
+  const { items, totalCount } = parseJobs(rows);
+  return {
+    ...dashboardCoreResult(companyUuid, t0, monthStart, totals, [], [], null),
+    job: summarizeJobs(items, totalCount, companyUuid, t0),
+    photos15d: { reportingCount: Number(totals.com_foto), totalPhotos: Number(totals.fotos), error: null },
+  };
+}
+
+export async function loadHealthDashboard(companyUuid, { force = false, compact = false } = {}) {
+  if (compact) {
+    const day = brtDay();
+    try {
+      return await cachedUnit(companyUuid, 'health-metrics:' + day, () => healthMetrics(companyUuid, day), { force });
+    } catch {
+      console.warn('[Databricks] Resumo de saúde indisponível, usando consultas separadas.');
+    }
+  }
   return cachedUnit(
     companyUuid,
     'health:' + brtDay(),
@@ -679,18 +738,22 @@ export async function loadHealthDashboard(companyUuid, { force = false } = {}) {
     { force, complete: (d) => !d.job?.error && !d.photos15d.error && d.reportings.statusCounts !== null },
   );
 }
-async function loadDashboardCore(companyUuid, sampleSize, healthOnly = false) {
-  const t0 = Date.now();
-  const monthStart = `${brtDay().slice(0, 7)}-01`;
+function dashboardCountsSql() {
   const local = LOCAL('found_at_reportings');
-  const countsSql = `
+  return `
     SELECT COUNT_IF(occurrence_kind_occurrence = '90') AS monitoracao,
+           COUNT_IF(occurrence_kind_occurrence = '2') AS ativos,
            COUNT(*) AS todos,
            COUNT_IF(occurrence_kind_occurrence = '90' AND ${local} >= CAST(:mes AS DATE)) AS monitoracao_mes,
            COUNT_IF(${local} >= CAST(:mes AS DATE)) AS todos_mes,
            array_sort(collect_set(CASE WHEN ${local} >= date_sub(${TODAY}, 45) THEN CAST(${local} AS STRING) END)) AS dias,
            MAX(updated_at_reportings) AS ultima
     FROM ${T}.silver.apontamentos`;
+}
+async function loadDashboardCore(companyUuid, sampleSize, healthOnly = false) {
+  const t0 = Date.now();
+  const monthStart = `${brtDay().slice(0, 7)}-01`;
+  const countsSql = dashboardCountsSql();
   // Status de TODAS as monitorações (não só da amostra exibida).
   const statusSql = `SELECT ${STATUS_SQL} AS status, COUNT(*) AS n FROM ${T}.silver.apontamentos
     WHERE occurrence_kind_occurrence = '90' GROUP BY 1 ORDER BY 2 DESC`;
@@ -704,7 +767,9 @@ async function loadDashboardCore(companyUuid, sampleSize, healthOnly = false) {
     sampleRows(companyUuid, `WHERE occurrence_kind_occurrence = '90'`, {}, sampleSize),
     healthOnly ? null : listUsers(null, companyUuid).catch(fail('Users')),
   ]);
-  const c = counts[0] || {};
+  return dashboardCoreResult(companyUuid, t0, monthStart, counts[0] || {}, statuses, sample, users);
+}
+function dashboardCoreResult(companyUuid, t0, monthStart, c, statuses, sample, users) {
   const days = parseArray(c.dias);
   const monitoracao = Number(c.monitoracao || 0);
   const todos = Number(c.todos || 0);
@@ -735,6 +800,7 @@ async function loadDashboardCore(companyUuid, sampleSize, healthOnly = false) {
     `[Databricks/Dashboard] ${companyUuid.slice(0, 8)}… ${monitoracao} monitorações / ${todos} registros (resumo) ${Date.now() - t0}ms`,
   );
   return {
+    assetCount: c.ativos == null ? null : Number(c.ativos),
     users: users?.error ? { users: [], totalCount: 0, error: users.error } : users,
     reportings,
     reportingsMes,
@@ -903,18 +969,20 @@ export async function listInventoryCounts(_token, companyUuid) {
 
 // ── Programações (jobs) ──────────────────────────────────────────────────────
 export async function listJobRows(companyUuid) {
+  return parseJobs(await query(companyUuid, jobRowsSql()));
+}
+function jobRowsSql() {
   // Uma consulta: as programações ativas no mês + o total não arquivado (linha extra, uuid nulo).
   const active = `coalesce(lower(archived), 'false') <> 'true'`;
-  const result = await query(
-    companyUuid,
-    `SELECT uuid, title, number, start_date, end_date, progress, reporting_count, executed_reportings, NULL AS total
+  return `SELECT uuid, title, number, start_date, end_date, progress, reporting_count, executed_reportings, NULL AS total
      FROM ${T}.silver.programacoes
      WHERE ${active}
        AND start_date <= last_day(${TODAY})
        AND coalesce(end_date, DATE'9999-12-31') >= trunc(${TODAY}, 'MM')
      UNION ALL
-     SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*) FROM ${T}.silver.programacoes WHERE ${active}`,
-  );
+     SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, COUNT(*) FROM ${T}.silver.programacoes WHERE ${active}`;
+}
+function parseJobs(result) {
   const rows = result.filter((r) => r.uuid);
   const count = result.filter((r) => !r.uuid);
   return {

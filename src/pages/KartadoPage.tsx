@@ -926,7 +926,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
     setLoading(true);
     setError('');
     try {
-      const concession = await loadKartadoConcession(company);
+      const concession = await loadKartadoConcession(company, { overviewOnly: true });
       setConcessions((current) => ({ ...current, [uuid]: concession }));
       setDetailedCompanies((current) => new Set(current).add(uuid));
       setFailedCompanies((current) => {
@@ -1230,7 +1230,7 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
           ) : null}
           {loading && !detailedCompanies.has(selectedUuid) ? (
             <p role="status" className="mb-4 rounded-2xl bg-brand-50 p-4 text-sm font-medium text-brand-700">
-              Carregando dados completos de {selected.company.name}...
+              Carregando indicadores de {selected.company.name}...
             </p>
           ) : null}
 
@@ -1370,11 +1370,9 @@ export function KartadoPage({ area }: { area: KartadoArea }) {
                 </div>
               ) : null}
               <KartadoUnitMap key={selectedUuid} company={selectedUuid} name={selected.company.name} />
-              <KartadoReportingTrends
-                key={`trends-${selectedUuid}`}
-                company={selectedUuid}
-                aggregated={selected.databricks}
-              />
+              <NearViewport key={`trends-${selectedUuid}`}>
+                <KartadoReportingTrends company={selectedUuid} aggregated={selected.databricks} />
+              </NearViewport>
               {fromDatabricks ? (
                 <>
                   <NearViewport key={`rdo-${selectedUuid}`}>

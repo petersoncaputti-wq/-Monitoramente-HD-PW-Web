@@ -85,7 +85,7 @@ export async function loadKartadoCompanies(): Promise<KartadoCompany[]> {
 
 export async function loadKartadoConcession(
   company: KartadoCompany,
-  options: { summaryOnly?: boolean; force?: boolean } = {},
+  options: { summaryOnly?: boolean; overviewOnly?: boolean; force?: boolean } = {},
 ): Promise<KartadoConcessionDashboard> {
   const result = await request<{
     success: boolean;
@@ -96,6 +96,7 @@ export async function loadKartadoConcession(
     companyName: company.name,
     summaryOnly: options.summaryOnly || false,
     cardsOnly: options.summaryOnly === true,
+    overviewOnly: options.overviewOnly === true,
     force: options.force || false,
   });
   if (!result.success || !result.dashboard) {
@@ -113,6 +114,7 @@ export async function loadKartadoHealth(
     dashboard: KartadoConcessionDashboard;
     error?: string;
   }>('/health', {
+    compact: true,
     companyUuid: company.uuid || company.id,
     companyName: company.name,
     force: options.force || false,

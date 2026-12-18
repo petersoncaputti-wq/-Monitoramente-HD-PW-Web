@@ -290,9 +290,9 @@ const healthCache = createBoundedCache({ max: 100, ttlMs: DASHBOARD_CACHE_TTL_MS
 // limitado pelas requisições simultâneas (e o companyUuid é validado).
 const healthInFlight = new Map();
 
-async function loadHealthDashboard(company, credentials, force = false) {
+async function loadHealthDashboard(company, credentials, force = false, compact = false) {
   if (credentials.databricks) {
-    const d = await dbx.loadHealthDashboard(company.uuid, { force });
+    const d = await dbx.loadHealthDashboard(company.uuid, { force, compact });
     return buildConcessaoDashboard(
       company,
       { users: [], totalCount: 0 },
@@ -354,25 +354,28 @@ kartadoRouter.post('/health', async (req, res) => {
   if (typeof companyUuid !== 'string' || !UUID_LIKE.test(companyUuid)) {
     return res.status(400).json({ success: false, error: 'companyUuid inválido.' });
   }
+  const compact = Boolean(credentials.databricks && req.body.compact === true);
+  const key = compact ? 'compact:' + companyUuid : companyUuid;
   const cached = credentials.databricks ? null : healthCache.get(companyUuid);
   if (!force && cached) {
     return res.json({ success: true, dashboard: cached.value, cache: { hit: true, expiresAt: cached.expiresAt } });
   }
   try {
-    let pending = healthInFlight.get(companyUuid);
+    let pending = healthInFlight.get(key);
     if (!pending || force) {
       pending = loadHealthDashboard(
         { uuid: companyUuid, id: companyUuid, name: companyName || companyUuid },
         credentials,
         force,
+        compact,
       );
-      healthInFlight.set(companyUuid, pending);
+      healthInFlight.set(key, pending);
       void pending.then(
         () => {
-          if (healthInFlight.get(companyUuid) === pending) healthInFlight.delete(companyUuid);
+          if (healthInFlight.get(key) === pending) healthInFlight.delete(key);
         },
         () => {
-          if (healthInFlight.get(companyUuid) === pending) healthInFlight.delete(companyUuid);
+          if (healthInFlight.get(key) === pending) healthInFlight.delete(key);
         },
       );
     }
@@ -426,9 +429,19 @@ kartadoRouter.post('/dashboard', async (req, res) => {
       const cardsOnly = summaryOnly === true && req.body.cardsOnly === true;
       const d = await dbx.loadCompanyDashboard(selected.uuid, {
         summaryOnly: cardsOnly,
+        overviewOnly: req.body.overviewOnly === true,
         force: req.body.force === true,
       });
-      add('3', 'ok', cardsOnly ? 'Cartões Databricks' : 'Carga Databricks completa', Date.now() - t0);
+      add(
+        '3',
+        'ok',
+        cardsOnly
+          ? 'Cartões Databricks'
+          : req.body.overviewOnly === true
+            ? 'Visão geral Databricks'
+            : 'Carga Databricks completa',
+        Date.now() - t0,
+      );
       const dash = buildConcessaoDashboard(
         selected,
         d.users,
@@ -441,7 +454,10 @@ kartadoRouter.post('/dashboard', async (req, res) => {
       );
       dash.databricks = true;
       dash.pagedReportings = process.env.KARTADO_PAGED_REPORTINGS !== 'false';
-      if (cardsOnly) dash.summary.saudeScore = null;
+      if (cardsOnly) {
+        dash.summary.saudeScore = null;
+        dash.summary.ativosTotal = d.assetCount;
+      }
       const payload = {
         success: true,
         ...DBX_SOURCE,

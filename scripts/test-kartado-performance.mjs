@@ -32,6 +32,13 @@ globalThis.fetch = async (url, options) => {
   if (statement.includes('silver.unidades')) records = [{ uuid: second ? other : id, nome: second ? 'B' : 'A' }];
   else {
     calls++;
+    if (statement.includes('AS ativos') && statement.includes('AS monitoracao')) {
+      records = [{ ativos: 7, monitoracao: 11, todos: 20, dias: '[]' }];
+    }
+    if (statement.includes('WITH health_usage')) {
+      assert.doesNotMatch(statement, /name_service_order|image_count|LIMIT 100/i);
+      records = fail ? [] : [{ uuid: null, total: 0, monitoracao: 11, todos: 20, dias: '[]', fotos: 14, com_foto: 10 }];
+    }
     if (statement.includes('FROM filtered')) {
       const params = Object.fromEntries(JSON.parse(options.body).parameters.map((p) => [p.name, p.value]));
       statements.push({ statement, params });
@@ -94,6 +101,9 @@ try {
   const summary = { summaryOnly: true, cardsOnly: true };
   const [card] = await Promise.all([post('dashboard', summary), post('dashboard', summary)]);
   assert.equal(card.dashboard.databricks, true);
+
+  assert.equal(card.dashboard.summary.ativosTotal, 7);
+  assert.equal(card.dashboard.summary.inventarioRegistrosTotal, 9);
   assert.equal(card.dashboard.summary.saudeScore, null);
   assert.equal(calls, 4);
   const full = await post('dashboard');
@@ -179,9 +189,27 @@ try {
   assert.equal(inventory.months[0].weight, inventory.total);
   for (const { statement } of statements.slice(-2)) assert.match(statement, /<> '90'/);
   await post(browse, { kind: 'unknown' }, 400);
+  const beforeOverview = calls;
+  const overview = await post('dashboard', { overviewOnly: true });
+  assert.equal(overview.dashboard.summary.ativosTotal, 7);
+  assert.equal(overview.dashboard.summary.alertasTotal, card.dashboard.summary.alertasTotal);
+  await post('dashboard', { overviewOnly: true });
+  assert.equal(calls - beforeOverview, 2);
   const beforeHealth = calls;
   await post('health', { force: true });
   assert.equal(calls - beforeHealth, 5);
+  const metrics = await post('health', { compact: true });
+  assert.equal(metrics.dashboard.summary.apontamentosTotal, 11);
+  assert.equal(metrics.dashboard.summary.pctFotosHistorico, 50);
+  assert.equal(metrics.dashboard.photos15d.totalPhotos, 14);
+  await post('health', { compact: true });
+  assert.equal(calls - beforeHealth, 6);
+  fail = true;
+  await post('health', { compact: true, force: true });
+  assert.equal(calls - beforeHealth, 12);
+  fail = false;
+  await post('health', { compact: true });
+  assert.equal(calls - beforeHealth, 13);
   process.env.KARTADO_PAGED_REPORTINGS = 'false';
   assert.equal((await post('dashboard', summary)).dashboard.pagedReportings, false);
   await post(browse, {}, 404);
