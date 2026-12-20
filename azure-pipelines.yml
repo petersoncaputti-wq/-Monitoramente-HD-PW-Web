@@ -1,0 +1,187 @@
+# Azure Pipelines: equivalente ao .github/workflows/azure-migration_monitoramentohdpwdatabase.yml
+#
+# Fluxo: push na azure-migration → verificações → build → smoke test → deploy → saúde.
+# Qualquer falha antes do deploy impede a publicação.
+# Execução manual (ou PR) em outra branch roda só as verificações e o build:
+# o deploy acontece apenas a partir da azure-migration.
+#
+# Pré-requisitos no Azure DevOps (ver instruções da migração):
+#   - Service connection "azure-monitoramentohdpw" (Azure Resource Manager) com
+#     acesso ao App Service monitoramentohdpwdatabase.
+#   - Environment "production" (histórico de deploys; aprovações opcionais).
+
+trigger:
+  branches:
+    include:
+      - azure-migration
+
+pr:
+  branches:
+    include:
+      - azure-migration
+
+variables:
+  nodeVersion: '26.x'
+  webAppName: 'monitoramentohdpwdatabase'
+  azureServiceConnection: 'azure-monitoramentohdpw'
+
+pool:
+  vmImage: ubuntu-latest
+
+stages:
+  - stage: Build
+    displayName: Verificações e build
+    jobs:
+      - job: build
+        timeoutInMinutes: 30
+        steps:
+          - checkout: self
+            fetchDepth: 1
+
+          - task: UseNode@1
+            displayName: Set up Node.js
+            inputs:
+              version: $(nodeVersion)
+
+          - task: Cache@2
+            displayName: Cache npm
+            inputs:
+              key: 'npm | "$(Agent.OS)" | package-lock.json'
+              restoreKeys: |
+                npm | "$(Agent.OS)"
+              path: $(Pipeline.Workspace)/.npm
+
+          - script: npm ci
+            displayName: Install dependencies
+            env:
+              npm_config_cache: $(Pipeline.Workspace)/.npm
+
+          - script: npm run audit:package-links
+            displayName: Verify dependency URL policy
+
+          - script: npm run check:syntax
+            displayName: Check server syntax
+
+          # Erros (bugs prováveis) falham a CI; avisos aparecem no log sem bloquear.
+          - script: npm run lint
+            displayName: Lint
+
+          # Código fora do padrão do Prettier falha a CI (rode npm run format).
+          - script: npm run format:check
+            displayName: Check formatting
+
+          - script: npm run typecheck
+            displayName: Type check frontend
+
+          # Roda todos os scripts/test-*.mjs (testes novos entram automaticamente).
+          - script: npm test
+            displayName: Run tests
+
+          - script: npm run build
+            displayName: Build application
+            env:
+              VITE_TEAMS_AGENT_URL: 'https://teams.microsoft.com/l/app/?source=agent-details-page&sharedAppResource=TaosSharedApp&titleId=T_2a558888-08cb-4cfa-dc1d-4089d17e6e39'
+
+          # Pacote enxuto (dist, server, vendor, dependências de produção).
+          - script: node scripts/prepare-deploy.mjs
+            displayName: Prepare deploy package
+
+          # O pacote precisa subir sozinho antes de ir para produção, do mesmo
+          # jeito que o App Service o inicia: /opt/startup/startup.sh executa
+          # "npm ci --omit=dev && npm start", com npm 12, que recusa pacotes por
+          # URL (EALLOWREMOTE). Roda numa cópia para não alterar o pacote publicado.
+          - bash: |
+              SMOKE="$(Agent.TempDirectory)/smoke"
+              rm -rf "$SMOKE" && cp -r deploy "$SMOKE" && cd "$SMOKE"
+              npm ci --omit=dev --no-audit --no-fund
+              npm start > smoke.log 2>&1 &
+              for attempt in $(seq 1 30); do
+                if curl -sf -o /dev/null http://127.0.0.1:18080/api/auth/saml/config && curl -sf -o /dev/null http://127.0.0.1:18080/; then
+                  echo "Pacote sobe corretamente."; kill %1; rm -f smoke.log; exit 0
+                fi
+                sleep 1
+              done
+              cat smoke.log
+              echo "##vso[task.logissue type=error]O pacote de deploy não subiu localmente."
+              exit 1
+            displayName: Smoke test deploy package (como o App Service inicia)
+            env:
+              PORT: '18080'
+              NODE_ENV: production
+              DB_HOST: 127.0.0.1
+              DB_NAME: smoke
+              DB_USER: smoke
+              DB_PASSWORD: smoke
+              DB_SSL: 'false'
+              npm_config_allow_remote: none
+              npm_config_allow_git: none
+
+          - task: ArchiveFiles@2
+            displayName: Zip deploy package
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/azure-migration'))
+            inputs:
+              rootFolderOrFile: deploy
+              includeRootFolder: false
+              archiveType: zip
+              archiveFile: $(Build.ArtifactStagingDirectory)/deploy.zip
+
+          - publish: $(Build.ArtifactStagingDirectory)/deploy.zip
+            artifact: deploy
+            displayName: Publish deploy artifact
+            condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/azure-migration'))
+
+  - stage: Deploy
+    displayName: Deploy produção
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/azure-migration'), ne(variables['Build.Reason'], 'PullRequest'))
+    jobs:
+      # Serializa deploys: o environment "production" registra o histórico, e a
+      # opção "Exclusive lock" nele impede dois deploys simultâneos.
+      - deployment: deploy
+        displayName: Deploy to Azure Web App
+        timeoutInMinutes: 30
+        environment: production
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - task: AzureWebApp@1
+                  name: deployWebApp
+                  displayName: Deploy to Azure Web App
+                  inputs:
+                    azureSubscription: $(azureServiceConnection)
+                    appType: webAppLinux
+                    appName: $(webAppName)
+                    package: $(Pipeline.Workspace)/deploy/deploy.zip
+
+                # Confirma que o painel voltou e conversa com o banco (/api/health).
+                # Logo após o deploy, a instância ANTIGA ainda responde 200 enquanto a nova
+                # sobe. Por isso espera a troca de instância e exige 3 respostas 200
+                # seguidas, com 20s entre elas.
+                - bash: |
+                    APP_URL="$(deployWebApp.AppServiceApplicationUrl)"
+                    [ -z "$APP_URL" ] && APP_URL="https://$(webAppName).azurewebsites.net"
+                    APP_URL="https://${APP_URL#*://}"
+                    echo "Aguardando 90s para o App Service trocar de instância..."
+                    sleep 90
+                    started=$(date +%s)
+                    streak=0
+                    for attempt in $(seq 1 40); do
+                      status=$(curl -sL -o health.json -w '%{http_code}' --max-time 20 "$APP_URL/api/health" || true)
+                      elapsed=$(( $(date +%s) - started + 90 ))
+                      if [ "$status" = "200" ]; then
+                        streak=$((streak + 1))
+                        echo "Tentativa $attempt (${elapsed}s): HTTP 200 ($streak/3 seguidas)"
+                        if [ "$streak" -ge 3 ]; then
+                          echo "Painel estável ${elapsed}s após o deploy: $(cat health.json)"
+                          exit 0
+                        fi
+                      else
+                        streak=0
+                        echo "Tentativa $attempt (${elapsed}s): HTTP $status; aguardando o App Service..."
+                      fi
+                      sleep 20
+                    done
+                    echo "##vso[task.logissue type=error]O painel não ficou estável (3 respostas 200 seguidas) em até ~15 minutos após o deploy."
+                    exit 1
+                  displayName: Verify deployment health
