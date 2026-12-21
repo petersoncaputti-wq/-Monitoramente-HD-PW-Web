@@ -43,7 +43,7 @@ export function KartadoUnitReportings({
   }
   const visible = useMemo(
     () =>
-      filterAuditItems(items, filters).filter(
+      filterAuditItems(items, filters, !inventory).filter(
         (item) =>
           (!origin || (item.origem || 'Não informada') === origin) &&
           (!classFilter || (item.classe || 'Não informada') === classFilter),
@@ -70,8 +70,10 @@ export function KartadoUnitReportings({
             {label} · {name}
           </h3>
           <p className="mt-1 text-sm text-surface-600">
-            {inventory ? 'Ocorrências e serviços.' : 'Monitorações de ativos.'} Histórico completo, todas as origens.
-            Use os filtros para refinar os resultados.
+            {inventory
+              ? 'Ocorrências e serviços.'
+              : 'Monitorações, ocorrências e serviços. Para ver só as monitorações, filtre por Natureza.'}{' '}
+            Histórico completo, todas as origens. Use os filtros para refinar os resultados.
           </p>
         </div>
         <button type="button" className={button} disabled={busy} onClick={refresh}>
@@ -129,7 +131,11 @@ export function KartadoUnitReportings({
                 setFilters({ ...filters, search: e.target.value });
                 setPage(1);
               }}
-              placeholder="Número, classe, natureza ou rodovia"
+              placeholder={
+                inventory
+                  ? 'Número, classe, natureza ou rodovia'
+                  : 'Número, classe, natureza, rodovia, origem, sentido ou status'
+              }
             />
           </label>
           <label className="text-xs">

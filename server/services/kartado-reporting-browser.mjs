@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { brtDay, cachedUnit, query, clearReportingPages } from './kartado-databricks.service.mjs';
-import { getLabels, label } from './kartado-labels.service.mjs';
+import { NOT_INVENTORY, brtDay, cachedUnit, query, clearReportingPages } from './kartado-databricks.service.mjs';
+import { getLabels } from './kartado-labels.service.mjs';
 
 const SIZE = 100;
 const fields = {
@@ -45,15 +45,11 @@ function statement(filters, labels, inventory) {
   const params = {
     directions: JSON.stringify(Object.fromEntries(labels.direction)),
     origins: JSON.stringify(Object.fromEntries(labels.origin)),
-    ...(inventory
-      ? { natureNames: JSON.stringify(Object.fromEntries(labels.occurrenceKind)) }
-      : { natureName: label(labels.occurrenceKind, '90')?.trim() || '90' }),
+    natureNames: JSON.stringify(Object.fromEntries(labels.occurrenceKind)),
   };
   const code = 'CAST(occurrence_kind_occurrence AS STRING)';
-  const nature = inventory
-    ? `coalesce(element_at(from_json(:natureNames,'MAP<STRING,STRING>'),${code}),${code})`
-    : ':natureName';
-  const condition = inventory ? "coalesce(occurrence_kind_occurrence, '') <> '90'" : "occurrence_kind_occurrence='90'";
+  const nature = `coalesce(element_at(from_json(:natureNames,'MAP<STRING,STRING>'),${code}),${code})`;
+  const condition = inventory ? "coalesce(occurrence_kind_occurrence, '') <> '90'" : NOT_INVENTORY;
   const where = [];
   for (const [key, col] of Object.entries(fields)) {
     if (!filters[key]) continue;
@@ -70,7 +66,9 @@ function statement(filters, labels, inventory) {
   }
   if (filters.search) {
     params.term = filters.search;
-    const search = ['numero', 'classe', 'natureza', 'rodovia'].map(
+    const columns = ['numero', 'classe', 'natureza', 'rodovia'];
+    if (!inventory) columns.push('origem', 'situacao', 'trecho');
+    const search = columns.map(
       (col) => `contains(translate(lower(${col}),'áàâãäåéèêëíìîïóòôõöúùûüçñýÿ','aaaaaaeeeeiiiiooooouuuucnyy'), :term)`,
     );
     where.push('(' + search.join(' OR ') + ')');

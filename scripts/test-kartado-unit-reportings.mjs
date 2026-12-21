@@ -29,10 +29,11 @@ try {
     },
   }));
   const requests = [];
+  let dashboardRequest = true;
   globalThis.fetch = async (url) => {
     const query = new URL(url).searchParams;
-    assert.equal(query.get('occurrence_kind'), '90');
-    assert.equal(query.has('exclude_occurrence_kind'), false);
+    assert.equal(query.get('exclude_occurrence_kind'), dashboardRequest ? null : '2');
+    assert.equal(query.get('occurrence_kind'), dashboardRequest ? '90' : null);
     assert.equal(query.has('origin'), false);
     assert.equal(query.has('found_at_after'), false);
     const page = Number(query.get('page'));
@@ -41,6 +42,7 @@ try {
   };
   const dashboardRows = await listReportings('test-token', 'test-company');
   assert.equal(dashboardRows.totalCount, rows.length);
+  dashboardRequest = false;
   requests.length = 0;
   const received = [];
   for (let page = 1; page <= 3; page++) {
@@ -88,7 +90,7 @@ try {
     const monitors = query.get('occurrence_kind') === '90';
     const services = query.get('exclude_occurrence_kind') === '90';
     assert.equal(monitors && services, false);
-    const count = monitors ? 59971 : services ? 21573 : 81544;
+    const count = query.get('exclude_occurrence_kind') === '2' ? 75000 : monitors ? 59971 : services ? 21573 : 81544;
     return Response.json({
       count,
       results: [{ id: monitors ? 'monitor' : 'service', attributes: { number: 'test' } }],
@@ -103,7 +105,7 @@ try {
   assert.equal(dashboard.summary.apontamentosTotal, 59971);
   assert.equal(dashboard.summary.inventarioRegistrosTotal, 21573);
   assert.equal(dashboard.summary.ativosTotal, 52074);
-  assert.equal((await listReportingPage('token', 'company')).totalCount, 59971);
+  assert.equal((await listReportingPage('token', 'company')).totalCount, 75000);
   assert.equal((await listReportingPage('token', 'company', 1, 'inventory')).totalCount, 21573);
   await assert.rejects(listReportingPage('token', 'company', 1, 'invalid'), (error) => error.httpStatus === 400);
   globalThis.fetch = async () => Response.json({ unexpected: [] });

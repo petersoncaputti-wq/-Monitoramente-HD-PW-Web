@@ -316,7 +316,7 @@ const isDay = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
 const LOCAL = (col) => `to_date(from_utc_timestamp(${col}, '${TZ}'))`;
 // "Hoje" no horário de Brasília (current_date() do Databricks é UTC).
 const TODAY = `to_date(from_utc_timestamp(current_timestamp(), '${TZ}'))`;
-const NOT_INVENTORY = `coalesce(occurrence_kind_occurrence, '') <> '2'`;
+export const NOT_INVENTORY = `coalesce(occurrence_kind_occurrence, '') <> '2'`;
 
 // ── Concessões ───────────────────────────────────────────────────────────────
 export async function listCompanies() {
@@ -816,8 +816,7 @@ const REPORTING_PAGE_TIMEOUT_MS = 120_000;
 /** Página lógica de DATABRICKS_REPORTING_PAGE_SIZE registros: mesmo contrato de listReportingPage. */
 export async function listReportingPage(_token, companyUuid, page = 1, kind = 'reportings') {
   if (!['reportings', 'inventory'].includes(kind)) throw { httpStatus: 400, message: 'Tipo de registro invalido.' };
-  const filter =
-    kind === 'inventory' ? `coalesce(occurrence_kind_occurrence, '') <> '90'` : `occurrence_kind_occurrence = '90'`;
+  const filter = kind === 'inventory' ? `coalesce(occurrence_kind_occurrence, '') <> '90'` : NOT_INVENTORY;
   const size = DATABRICKS_REPORTING_PAGE_SIZE;
   const offset = (page - 1) * size;
   const options = { timeoutMs: REPORTING_PAGE_TIMEOUT_MS };

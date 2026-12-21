@@ -47,12 +47,18 @@ export function auditOverdue(item: AuditItem, today = auditToday()) {
     item.dataVencimento! < today
   );
 }
-export function filterAuditItems(items: AuditItem[], filters: AuditFilters) {
+export function filterAuditItems(items: AuditItem[], filters: AuditFilters, includeDetails = false) {
   const search = key(filters.search);
   return items.filter(
     (item) =>
       (!search ||
-        [item.numero, item.classe, item.natureza, item.rodovia].some((value) => key(value).includes(search))) &&
+        [
+          item.numero,
+          item.classe,
+          item.natureza,
+          item.rodovia,
+          ...(includeDetails ? [item.origem, item.status, item.trecho] : []),
+        ].some((value) => key(value).includes(search))) &&
       (!filters.status || (item.status || 'Não informado') === filters.status) &&
       (!filters.nature || (item.natureza || 'Não informada') === filters.nature) &&
       (!filters.road || (item.rodovia || 'Não informada') === filters.road) &&

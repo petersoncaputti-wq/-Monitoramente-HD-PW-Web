@@ -859,7 +859,7 @@ export async function listPhotosForCompany(
 // Mantém a página lógica de 100 registros; isola HTTP 500 em blocos menores.
 export async function listReportingPage(token, companyUuid, page = 1, kind = 'reportings') {
   if (!['reportings', 'inventory'].includes(kind)) throw { httpStatus: 400, message: 'Tipo de registro invalido.' };
-  const natureFilter = kind === 'inventory' ? { exclude_occurrence_kind: '90' } : { occurrence_kind: '90' };
+  const natureFilter = { exclude_occurrence_kind: kind === 'inventory' ? '90' : '2' };
   let totalCount = null;
   let requests = 0;
   let consecutiveFailures = 0;

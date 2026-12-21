@@ -52,6 +52,7 @@ globalThis.fetch = async (url, options) => {
               ? [{ dimension: 'month', valor: '2026-01-01', n: total, unexecuted: 0, late: 0 }]
               : []),
             { dimension: 'origin', valor: null, n: total, unexecuted: total - 1, late: 0 },
+            { dimension: 'origin', valor: 'Ouvidoria', n: 1, unexecuted: 0, late: 0 },
           ];
       } else if (!second) {
         const offset = params.cursor ? 100 : 0;
@@ -145,7 +146,7 @@ try {
     north: 120,
     south: 0,
   });
-  assert.deepEqual(initial.options.origem, ['Não informada']);
+  assert.deepEqual(initial.options.origem, ['Não informada', 'Ouvidoria']);
   const following = await post(browse, { cursor: initial.next });
   assert.equal(following.items.length, 20);
   assert.equal(following.items[0].uuid, uuid(100));
@@ -174,6 +175,9 @@ try {
     assert.equal(params.startDay, filters.from);
     assert.equal(params.endDay, filters.to);
     assert.equal(params.origin, filters.origin);
+    assert.match(statement, /<> '2'/);
+    assert.match(statement, /lower\(origem\)/);
+    assert.match(statement, /from_json\(:natureNames/);
     assert.doesNotMatch(statement, /arvore|OFFSET|silver.imagens/i);
   }
   await post(browse, { filters: { from: '2026-02-30' } }, 400);
